@@ -1,0 +1,9 @@
+apiVersion: kro.run/v1alpha1
+kind: BatchJob
+metadata:
+  name: migrate
+  namespace: batch
+spec:
+  image:
+    repository: ghcr.io/example/migrate
+    tag: v1.0.0

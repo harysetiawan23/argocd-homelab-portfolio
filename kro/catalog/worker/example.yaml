@@ -1,0 +1,24 @@
+# Place at application/worker/<name>/instance.yaml.
+apiVersion: kro.run/v1alpha1
+kind: Worker
+metadata:
+  name: example-consumer
+spec:
+  image:
+    repository: ghcr.io/hary-devops/example-consumer
+    tag: v1.0.0
+  imagePullSecrets:
+    - name: ghcr-login
+  healthCheck:
+    enabled: false
+  keda:
+    enabled: true
+    minReplicaCount: 0
+    maxReplicaCount: 3
+    triggers:
+      - type: kafka
+        metadata:
+          bootstrapServers: kafka.kafka.svc:9092
+          consumerGroup: example-consumer
+          topic: example
+          lagThreshold: "50"

@@ -1,0 +1,68 @@
+# id: rollout
+apiVersion: argoproj.io/v1alpha1
+kind: Rollout
+metadata:
+  annotations: {}
+  labels:
+    app: my-worker
+  name: my-worker
+spec:
+  replicas: 1
+  revisionHistoryLimit: 3
+  selector:
+    matchLabels:
+      app: my-worker
+  strategy:
+    canary:
+      analysis:
+        args:
+        - name: namespace
+          value: default
+        - name: rollout-name
+          value: my-worker
+        startingStep: 1
+        templates:
+        - clusterScope: true
+          templateName: rollout-pod-health
+      maxSurge: 25%
+      maxUnavailable: 25%
+      steps:
+      - setWeight: 20
+      - pause:
+          duration: 10s
+  template:
+    metadata:
+      labels:
+        app: my-worker
+    spec:
+      containers:
+      - args: []
+        command: []
+        env: []
+        envFrom: []
+        image: ghcr.io/hary-devops/my-worker:v1.0.0
+        imagePullPolicy: IfNotPresent
+        livenessProbe:
+          failureThreshold: 3
+          httpGet:
+            path: /healthz
+            port: http
+          initialDelaySeconds: 10
+          periodSeconds: 15
+          timeoutSeconds: 5
+        name: worker
+        ports:
+        - containerPort: 8080
+          name: http
+          protocol: TCP
+        readinessProbe:
+          failureThreshold: 3
+          httpGet:
+            path: /healthz
+            port: http
+          initialDelaySeconds: 10
+          periodSeconds: 15
+          timeoutSeconds: 5
+        resources: {}
+      imagePullSecrets: []
+---

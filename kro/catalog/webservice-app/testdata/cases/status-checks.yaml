@@ -1,0 +1,12 @@
+# Branch protection that requires CI and one approval.
+apiVersion: kro.run/v1alpha1
+kind: WebserviceApp
+metadata:
+  name: billing
+  namespace: billing
+spec:
+  github:
+    private: false
+    branchProtection:
+      requiredApprovingReviewCount: 1
+      requiredStatusChecks: [validate-and-build]

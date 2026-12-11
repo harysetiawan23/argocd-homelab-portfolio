@@ -1,0 +1,83 @@
+# ── Core app ──────────────────────────────────────────────────────────────────
+image:
+  repository: ""
+  tag: "latest"
+  pullPolicy: IfNotPresent
+
+replicas: 1
+port: 8080
+# environment: qa|stg|prod — set per-env from env-*.yaml.
+environment: ""
+resources: {}
+command: []
+env: []
+envFrom: []
+# initContainers: run before the main container starts.
+# Typical use: TCP readiness checks against Redis, RabbitMQ, PostgreSQL.
+initContainers: []
+imagePullSecrets: []
+strategy:
+  canary:
+    steps:
+      - setWeight: 20
+      - pause:
+          duration: "10s"
+
+# ── Service ────────────────────────────────────────────────────────────────────
+service:
+  enabled: true
+
+# ── Route — single HTTPRoute per environment ───────────────────────────────
+# hostname: DNS name (e.g. qa.example-service.example.com). Empty = skip HTTPRoute.
+# gatewayName / gatewayNamespace: target Gateway resource.
+hostname: ""
+gatewayName: example-gateway-private
+gatewayNamespace: example-gateway-system
+
+# ── Optional: Redis (stateless Deployment) ────────────────────────────────────
+redis:
+  enabled: false
+  image: redis:7-alpine
+  resources: {}
+
+# ── Optional: RabbitMQ (StatefulSet + hostPath) ────────────────────────────────
+queue:
+  enabled: false
+  image: rabbitmq:3-management-alpine
+  hostPath: /data/rabbitmq
+  resources: {}
+
+# ── Optional: CloudNativePG ───────────────────────────────────────────────────
+database:
+  enabled: false
+  instances: 1
+  storage: 10Gi
+  version: 16
+
+# ── Scaling ────────────────────────────────────────────────────────────────────
+scaling:
+  keda:
+    enabled: false
+    minReplicas: 1
+    maxReplicas: 10
+    # Each trigger: { type, metadata: { value: "N", ... } }
+    triggers: []
+  hpa:
+    enabled: false
+    # Declared minimum; KRO renders floor(minReplicas * 0.8) as actual minReplicas.
+    minReplicas: 2
+    maxReplicas: 10
+    targetCPUUtilizationPercentage: 80
+
+# ── RBAC — principals that can manage credential secrets ──────────────────────
+# secretAdmins: [{ kind: User|ServiceAccount, name: string, namespace?: string }]
+secretAdmins: []
+
+# ── Kargo pipeline ──────────────────────────────────────────────────────────────
+pipeline:
+  enabled: true
+  imageRepo: ""
+  semverConstraint: ">=0.0.0"
+  strictSemvers: false
+  autoPromoteToStaging: true
+  autoPromoteToProd: false

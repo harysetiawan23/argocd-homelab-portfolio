@@ -1,0 +1,13 @@
+{{- if and .Values.pdb .Values.pdb.enabled }}
+apiVersion: policy/v1
+kind: PodDisruptionBudget
+metadata:
+  name: {{ include "base-webservice.fullname" . }}
+  labels:
+    {{- include "base-webservice.labels" . | nindent 4 }}
+spec:
+  minAvailable: {{ .Values.pdb.minAvailable | default 1 }}
+  selector:
+    matchLabels:
+      {{- include "base-webservice.selectorLabels" . | nindent 6 }}
+{{- end }}

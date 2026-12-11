@@ -1,0 +1,39 @@
+{{- $hosts := list }}
+{{- if .Values.httpRoute.enabled }}
+{{- $hosts = concat $hosts .Values.httpRoute.hostnames }}
+{{- end }}
+{{- if and .Values.ingress .Values.ingress.enabled }}
+{{- range .Values.ingress.hosts }}
+{{- $hosts = append $hosts .host }}
+{{- end }}
+{{- end }}
+{{- $hosts = uniq $hosts }}
+{{- if and $hosts .Values.uptime.enabled }}
+{{- $path := .Values.uptime.path | default .Values.healthCheck.livenessPath | default .Values.healthCheck.path }}
+{{- /* Picked up by the k8s-sidecar in kubernetes/gatus; the key is the file name there, so it must be unique cluster-wide. */}}
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: {{ include "base-webservice.fullname" . }}-gatus
+  labels:
+    {{- include "base-webservice.labels" . | nindent 4 }}
+    gatus.io/enabled: "true"
+data:
+  {{ .Release.Namespace }}-{{ include "base-webservice.fullname" . }}.yaml: |
+    endpoints:
+      {{- range $hosts }}
+      - name: {{ . }}
+        group: {{ $.Release.Name }}
+        url: https://{{ . }}{{ $path }}
+        interval: {{ $.Values.uptime.interval }}
+        {{- if hasSuffix ".example.test" . }}
+        # The pod does not trust the homelab root CA; status is still checked.
+        client:
+          insecure: true
+        {{- end }}
+        conditions:
+          - "[STATUS] == 200"
+        alerts:
+          - type: custom
+      {{- end }}
+{{- end }}

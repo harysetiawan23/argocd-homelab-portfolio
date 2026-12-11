@@ -1,0 +1,123 @@
+apiVersion: argoproj.io/v1alpha1
+kind: Rollout
+metadata:
+  name: {{ include "base-webservice.fullname" . }}
+  labels:
+    {{- include "base-webservice.labels" . | nindent 4 }}
+  {{- if or .Values.resourceAnnotations .Values.externalSecret }}
+  annotations:
+    {{- with .Values.resourceAnnotations }}
+    {{- toYaml . | nindent 4 }}
+    {{- end }}
+    {{- if .Values.externalSecret }}
+    secret.reloader.stakater.com/reload: {{ include "base-webservice.fullname" . }}-env
+    # restart deletes pods instead of patching the template, so ArgoCD sees no drift.
+    reloader.stakater.com/rollout-strategy: restart
+    {{- end }}
+  {{- end }}
+spec:
+  replicas: {{ .Values.replicas | default 1 }}
+  selector:
+    matchLabels:
+      {{- include "base-webservice.selectorLabels" . | nindent 6 }}
+  template:
+    metadata:
+      labels:
+        {{- include "base-webservice.selectorLabels" . | nindent 8 }}
+      {{- with .Values.podAnnotations }}
+      annotations:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+    spec:
+      {{- with .Values.imagePullSecrets }}
+      imagePullSecrets:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      {{- include "base-webservice.renderInitContainers" . | nindent 6 }}
+      containers:
+        - name: web
+          image: "{{ .Values.image.repository }}:{{ .Values.image.tag | default .Chart.AppVersion }}"
+          {{- if .Values.command }}
+          command: {{ .Values.command | toJson }}
+          {{- end }}
+          imagePullPolicy: {{ .Values.image.pullPolicy | default "IfNotPresent" }}
+          ports:
+            {{- if .Values.ports }}
+            {{- range .Values.ports }}
+            - name: {{ .name }}
+              containerPort: {{ .containerPort }}
+              protocol: {{ .protocol | default "TCP" }}
+            {{- end }}
+            {{- else }}
+            - name: http
+              containerPort: {{ .Values.port | default 80 }}
+              protocol: TCP
+            {{- end }}
+          {{- with .Values.resources }}
+          resources:
+            {{- toYaml . | nindent 12 }}
+          {{- end }}
+          {{- with .Values.env }}
+          env:
+            {{- toYaml . | nindent 12 }}
+          {{- end }}
+          {{- if or .Values.envFrom .Values.externalSecret }}
+          envFrom:
+            {{- with .Values.envFrom }}
+            {{- toYaml . | nindent 12 }}
+            {{- end }}
+            {{- if .Values.externalSecret }}
+            - secretRef:
+                name: {{ include "base-webservice.fullname" . }}-env
+            {{- end }}
+          {{- end }}
+          {{- if .Values.healthCheck.enabled }}
+          livenessProbe:
+            httpGet:
+              path: {{ .Values.healthCheck.livenessPath | default .Values.healthCheck.path | default "/healthz" }}
+              port: http
+            initialDelaySeconds: {{ .Values.healthCheck.initialDelaySeconds | default 10 }}
+            periodSeconds: {{ .Values.healthCheck.periodSeconds | default 15 }}
+            timeoutSeconds: {{ .Values.healthCheck.timeoutSeconds | default 5 }}
+            failureThreshold: {{ .Values.healthCheck.failureThreshold | default 3 }}
+          readinessProbe:
+            httpGet:
+              path: {{ .Values.healthCheck.readinessPath | default .Values.healthCheck.path | default "/healthz" }}
+              port: http
+            initialDelaySeconds: {{ .Values.healthCheck.initialDelaySeconds | default 10 }}
+            periodSeconds: {{ .Values.healthCheck.periodSeconds | default 15 }}
+            timeoutSeconds: {{ .Values.healthCheck.timeoutSeconds | default 5 }}
+            failureThreshold: {{ .Values.healthCheck.failureThreshold | default 3 }}
+          {{- end }}
+          {{- if or .Values.persistence .Values.volumeMounts }}
+          volumeMounts:
+            {{- range .Values.persistence }}
+            - name: {{ .name }}
+              mountPath: {{ .mountPath }}
+              {{- with .subPath }}
+              subPath: {{ . }}
+              {{- end }}
+            {{- end }}
+            {{- with .Values.volumeMounts }}
+            {{- toYaml . | nindent 12 }}
+            {{- end }}
+          {{- end }}
+      {{- if or .Values.persistence .Values.volumes }}
+      volumes:
+        {{- range .Values.persistence }}
+        - name: {{ .name }}
+          persistentVolumeClaim:
+            claimName: {{ include "base-webservice.fullname" $ }}-{{ .name }}
+        {{- end }}
+        {{- with .Values.volumes }}
+        {{- toYaml . | nindent 8 }}
+        {{- end }}
+      {{- end }}
+  {{- $strategy := .Values.strategy | default (dict "canary" (dict "steps" (list (dict "setWeight" 20) (dict "pause" (dict "duration" "10s"))))) | deepCopy }}
+  {{- if and .Values.analysis .Values.analysis.enabled (hasKey $strategy "canary") }}
+  {{- $args := list (dict "name" "namespace" "value" .Release.Namespace) (dict "name" "rollout-name" "value" (include "base-webservice.fullname" .)) }}
+  {{- $analysis := dict "templates" .Values.analysis.templates "startingStep" (.Values.analysis.startingStep | default 1) "args" $args }}
+  {{- $_ := set $strategy.canary "analysis" $analysis }}
+  {{- end }}
+  strategy:
+    {{- $strategy | toYaml | nindent 4 }}

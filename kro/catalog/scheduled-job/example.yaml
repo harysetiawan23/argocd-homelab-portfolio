@@ -1,0 +1,14 @@
+# Place at application/cronjob/<name>/instance.yaml.
+apiVersion: kro.run/v1alpha1
+kind: ScheduledJob
+metadata:
+  name: example-sync
+spec:
+  image:
+    repository: ghcr.io/hary-devops/example-sync
+    tag: v1.0.0
+  imagePullSecrets:
+    - name: ghcr-login
+  schedule: "0 2 * * *"
+  concurrencyPolicy: Forbid
+  args: ["--full"]

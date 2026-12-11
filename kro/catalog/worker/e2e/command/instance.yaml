@@ -1,0 +1,12 @@
+apiVersion: kro.run/v1alpha1
+kind: Worker
+metadata:
+  name: t-worker-command
+spec:
+  image:
+    repository: busybox
+    tag: "1.37"
+  command: ["sh", "-c"]
+  args: ["echo ok > /tmp/index.html; exec httpd -f -p 8080 -h /tmp"]
+  healthCheck:
+    path: /

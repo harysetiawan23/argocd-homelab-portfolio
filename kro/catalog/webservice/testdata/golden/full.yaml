@@ -1,0 +1,199 @@
+# id: service
+apiVersion: v1
+kind: Service
+metadata:
+  annotations: {}
+  labels:
+    app: demo
+  name: demo
+spec:
+  ports:
+  - name: http
+    port: 8080
+    protocol: TCP
+    targetPort: http
+  selector:
+    app: demo
+  type: ClusterIP
+---
+# id: canaryService
+apiVersion: v1
+kind: Service
+metadata:
+  annotations: {}
+  labels:
+    app: demo
+  name: demo-canary
+spec:
+  ports:
+  - name: http
+    port: 8080
+    protocol: TCP
+    targetPort: http
+  selector:
+    app: demo
+  type: ClusterIP
+---
+# id: rolloutCanary
+apiVersion: argoproj.io/v1alpha1
+kind: Rollout
+metadata:
+  annotations: {}
+  labels:
+    app: demo
+  name: demo
+spec:
+  replicas: 3
+  revisionHistoryLimit: 3
+  selector:
+    matchLabels:
+      app: demo
+  strategy:
+    canary:
+      canaryService: demo-canary
+      maxSurge: 25%
+      maxUnavailable: 25%
+      stableService: demo
+      steps:
+      - setWeight: 20
+      - pause:
+          duration: 30s
+      - setWeight: 50
+  template:
+    metadata:
+      annotations: {}
+      labels:
+        app: demo
+    spec:
+      containers:
+      - args: []
+        command: []
+        env: []
+        envFrom: []
+        image: ghcr.io/example/demo:sha-abc1234
+        imagePullPolicy: IfNotPresent
+        livenessProbe:
+          failureThreshold: 3
+          httpGet:
+            path: /healthz
+            port: http
+          initialDelaySeconds: 10
+          periodSeconds: 15
+          timeoutSeconds: 5
+        name: web
+        ports:
+        - containerPort: 8080
+          name: http
+          protocol: TCP
+        readinessProbe:
+          failureThreshold: 3
+          httpGet:
+            path: /healthz
+            port: http
+          initialDelaySeconds: 10
+          periodSeconds: 15
+          timeoutSeconds: 5
+        resources: {}
+        volumeMounts: []
+      imagePullSecrets: []
+      initContainers: []
+      volumes: []
+---
+# id: httproutes
+apiVersion: gateway.networking.k8s.io/v1
+kind: HTTPRoute
+metadata:
+  name: demo-public
+spec:
+  hostnames:
+  - demo.example.com
+  parentRefs:
+  - name: example-gateway-private
+    namespace: example-gateway-system
+    sectionName: http
+  rules:
+  - backendRefs:
+    - name: demo
+      port: 8080
+      weight: 100
+    - name: demo-canary
+      port: 8080
+      weight: 0
+---
+# id: podMonitor
+apiVersion: monitoring.coreos.com/v1
+kind: PodMonitor
+metadata:
+  labels:
+    app: demo
+  name: demo
+spec:
+  podMetricsEndpoints:
+  - interval: 30s
+    path: /metrics
+    port: metrics
+  selector:
+    matchLabels:
+      app: demo
+---
+# id: analysisTemplate
+apiVersion: argoproj.io/v1alpha1
+kind: AnalysisTemplate
+metadata:
+  labels:
+    app: demo
+  name: demo-success-rate
+spec:
+  metrics:
+  - count: 5
+    interval: 30s
+    name: success-rate
+    provider:
+      prometheus:
+        address: http://prometheus.monitoring.svc:9090
+        query: sum(rate(http_requests_total{code!~"5.."}[2m])) / sum(rate(http_requests_total[2m]))
+    successCondition: result[0] >= 0.95
+---
+# id: pdb
+apiVersion: policy/v1
+kind: PodDisruptionBudget
+metadata:
+  name: demo
+spec:
+  minAvailable: 1
+  selector:
+    matchLabels:
+      app: demo
+---
+# id: hpa
+apiVersion: autoscaling/v2
+kind: HorizontalPodAutoscaler
+metadata:
+  name: demo
+spec:
+  maxReplicas: 6
+  metrics:
+  - resource:
+      name: cpu
+      target:
+        averageUtilization: 80
+        type: Utilization
+    type: Resource
+  minReplicas: 1
+  scaleTargetRef:
+    apiVersion: argoproj.io/v1alpha1
+    kind: Rollout
+    name: demo
+---
+# id: configmap
+apiVersion: v1
+data:
+  LOG_LEVEL: info
+kind: ConfigMap
+metadata:
+  name: demo
+---
+# instance status
+status:
+  canaryService: demo-canary
+  stableService: demo

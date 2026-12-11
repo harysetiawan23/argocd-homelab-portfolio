@@ -1,0 +1,52 @@
+apiVersion: kro.run/v1alpha1
+kind: ResourceGraphDefinition
+metadata:
+  name: external-app
+spec:
+  # One ExternalApp registers a repo that already holds its own manifests
+  # (a Helm chart, Kustomize or plain YAML at `path`) as an Argo CD
+  # Application. The Application takes the instance's name and namespace,
+  # so instances live in the Argo CD namespace.
+  schema:
+    apiVersion: v1alpha1
+    kind: ExternalApp
+    spec:
+      # e.g. git@github.com:hary-devops/ranna-integration.git; Argo CD must
+      # already have credentials for it
+      repoURL: string | required=true
+      # Folder inside the repo, e.g. deploy/chart
+      path: string | required=true
+      targetRevision: string | default="main"
+      project: string | default="homelab-service"
+      destinationNamespace: string | default="default"
+
+    status:
+      sync: ${application.?status.?sync.?status.orValue("")}
+      health: ${application.?status.?health.?status.orValue("")}
+
+  resources:
+    - id: application
+      template:
+        apiVersion: argoproj.io/v1alpha1
+        kind: Application
+        metadata:
+          name: ${schema.metadata.name}
+          namespace: ${schema.metadata.namespace}
+          finalizers:
+            - resources-finalizer.argocd.argoproj.io
+        spec:
+          project: ${schema.spec.project}
+          destination:
+            server: https://kubernetes.default.svc
+            namespace: ${schema.spec.destinationNamespace}
+          source:
+            repoURL: ${schema.spec.repoURL}
+            targetRevision: ${schema.spec.targetRevision}
+            path: ${schema.spec.path}
+          syncPolicy:
+            automated:
+              prune: true
+              # Keep selfHeal off so Argo Rollouts rollbacks are not overwritten by ArgoCD.
+              selfHeal: false
+            syncOptions:
+              - ServerSideApply=true

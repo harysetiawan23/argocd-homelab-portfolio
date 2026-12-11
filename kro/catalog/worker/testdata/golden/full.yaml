@@ -1,0 +1,101 @@
+# id: rollout
+apiVersion: argoproj.io/v1alpha1
+kind: Rollout
+metadata:
+  annotations:
+    secret.reloader.stakater.com/reload: jobs-env
+  labels:
+    app: jobs
+  name: jobs
+spec:
+  replicas: 2
+  revisionHistoryLimit: 3
+  selector:
+    matchLabels:
+      app: jobs
+  strategy:
+    canary:
+      maxSurge: "1"
+      maxUnavailable: "0"
+      steps:
+      - setWeight: 20
+      - pause:
+          duration: 10s
+  template:
+    metadata:
+      labels:
+        app: jobs
+    spec:
+      containers:
+      - args: []
+        command: []
+        env: []
+        envFrom: []
+        image: ghcr.io/example/worker:sha-abc1234
+        imagePullPolicy: IfNotPresent
+        livenessProbe:
+          failureThreshold: 3
+          httpGet:
+            path: /healthz
+            port: http
+          initialDelaySeconds: 10
+          periodSeconds: 15
+          timeoutSeconds: 5
+        name: worker
+        ports:
+        - containerPort: 8080
+          name: http
+          protocol: TCP
+        readinessProbe:
+          failureThreshold: 3
+          httpGet:
+            path: /healthz
+            port: http
+          initialDelaySeconds: 10
+          periodSeconds: 15
+          timeoutSeconds: 5
+        resources: {}
+      imagePullSecrets: []
+---
+# id: configmap
+apiVersion: v1
+data:
+  QUEUE: default
+kind: ConfigMap
+metadata:
+  name: jobs
+---
+# id: podMonitor
+apiVersion: monitoring.coreos.com/v1
+kind: PodMonitor
+metadata:
+  labels:
+    app: jobs
+  name: jobs
+spec:
+  podMetricsEndpoints:
+  - interval: 30s
+    path: /metrics
+    port: http
+  selector:
+    matchLabels:
+      app: jobs
+---
+# id: analysisTemplate
+apiVersion: argoproj.io/v1alpha1
+kind: AnalysisTemplate
+metadata:
+  labels:
+    app: jobs
+  name: jobs-success-rate
+spec:
+  metrics:
+  - count: 5
+    interval: 30s
+    name: success-rate
+    provider:
+      prometheus:
+        address: http://prometheus.monitoring.svc:9090
+        query: vector(1)
+    successCondition: result[0] >= 0.95
+---

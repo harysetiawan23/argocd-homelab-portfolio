@@ -1,0 +1,22 @@
+apiVersion: kro.run/v1alpha1
+kind: Worker
+metadata:
+  name: t-worker-keda
+spec:
+  image:
+    repository: busybox
+    tag: "1.37"
+  command: ["sh", "-c"]
+  args: ["echo ok > /tmp/index.html; exec httpd -f -p 8080 -h /tmp"]
+  healthCheck:
+    path: /
+  keda:
+    enabled: true
+    minReplicaCount: 0
+    triggers:
+      - type: cron
+        metadata:
+          timezone: Etc/UTC
+          start: 0 8 * * *
+          end: 0 18 * * *
+          desiredReplicas: "1"

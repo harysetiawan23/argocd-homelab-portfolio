@@ -1,0 +1,181 @@
+# Default values for base-webservice.
+image:
+  repository: ""
+  tag: ""
+  pullPolicy: IfNotPresent
+replicas: 1
+port: 80
+service:
+  type: ClusterIP
+  port: 80
+# Multi-port support. If non-empty, overrides `port` / `service.port` / `service.nodePort`.
+# Each entry creates a containerPort on the rollout and a service port.
+# Example:
+#   ports:
+#     - name: http
+#       containerPort: 80
+#       servicePort: 80
+#       nodePort: 30080   # optional, only used when service.type=NodePort
+ports: []
+resources: {}
+env: []
+envFrom: []
+# Load every key under secret/<path> in OpenBao as env vars, via External
+# Secrets Operator. Reloader restarts the Rollout when a value changes.
+# Example:
+#   externalSecret:
+#     path: my-app
+#     refreshInterval: 1m   # optional
+externalSecret: {}
+command: []
+# Init containers as a NAMED MAP (keys are stable aliases used by Image Updater).
+# Each entry MUST provide `image.repository` and `image.tag`. All other fields are optional.
+# Per-init `imageUpdater.enabled` opts the init into Argo CD Image Updater tracking;
+# `strategy` / `allowTags` fall back to `.Values.imageUpdater.*` when omitted.
+# Use `extraFields` (raw YAML) for fields not enumerated below (e.g. lifecycle).
+# Example:
+#   initContainers:
+#     migrate:
+#       image:
+#         repository: ghcr.io/me/migrate
+#         tag: v1.2.3
+#         pullPolicy: IfNotPresent
+#       imageUpdater:
+#         enabled: true
+#         strategy: semver
+#         allowTags: "regexp:^v"
+#       command: ["./migrate"]
+#       args: ["up"]
+#       env: []
+#       envFrom: []
+#       volumeMounts: []
+#       resources: {}
+#       securityContext: {}
+#       extraFields: {}
+initContainers: {}
+# Shortcut: each entry creates a PVC + adds it as a volume + mounts it.
+# Example:
+#   persistence:
+#     - name: data
+#       mountPath: /data
+#       size: 5Gi
+#       storageClass: local-path
+#       # accessModes: [ReadWriteOnce]   # optional, defaults to ReadWriteOnce
+#       # subPath: ""                    # optional
+persistence: []
+# HTTP ingress. Pairs with cert-manager via annotations + tls block.
+# Example:
+#   ingress:
+#     enabled: true
+#     className: cilium
+#     annotations:
+#       cert-manager.io/cluster-issuer: example-ca
+#     hosts:
+#       - host: example.example.test
+#         paths:
+#           - path: /
+#             pathType: Prefix
+#             # portName: http   # optional, defaults to first port
+#     tls:
+#       - hosts: [example.example.test]
+#         secretName: example-tls
+ingress:
+  enabled: false
+  className: ""
+  annotations: {}
+  hosts: []
+  tls: []
+# Gateway API HTTPRoute — for clusters routing via Envoy Gateway / Gateway API
+# instead of a classic Ingress controller. Mirrors kubernetes/kargo's httproute.yaml.
+# Points at an EXISTING Gateway (e.g. example-gateway-private or example-gateway-public in
+# example-gateway-system) — this chart never provisions Gateway/GatewayClass objects.
+# `rules` controls routing behavior: each entry is a path match paired with the
+# backend port to send matching traffic to. Defaults to a single catch-all rule
+# on `service.port` so existing single-rule usage keeps working unchanged.
+# Example:
+#   httpRoute:
+#     enabled: true
+#     gatewayName: example-gateway-public
+#     gatewayNamespace: example-gateway-system
+#     hostnames: [openclaw.example.test]
+#     rules:
+#       - matches:
+#           - path:
+#               type: PathPrefix
+#               value: /api
+#         backendPort: 8081
+#       - matches:
+#           - path:
+#               type: PathPrefix
+#               value: /
+#         # backendPort defaults to service.port when omitted
+httpRoute:
+  enabled: false
+  gatewayName: example-gateway-private
+  gatewayNamespace: example-gateway-system
+  # Set false for example-gateway-public, which has only an http listener (TLS ends at Cloudflare).
+  httpsEnabled: true
+  # Also attach the route to this public gateway (its http listener; the
+  # Cloudflare tunnel ends TLS). Same hostnames: Pi-hole sends LAN clients to
+  # gatewayName, public DNS sends everyone else through the tunnel. Only for
+  # apps with their own login. Example: example-gateway-public
+  publicGatewayName: ""
+  hostnames: []
+  # Annotations on the HTTPRoute. Example, to list the app on the Homepage dashboard:
+  #   gethomepage.dev/enabled: "true"
+  #   gethomepage.dev/name: My App
+  #   gethomepage.dev/group: Apps
+  annotations: {}
+  rules:
+    - matches:
+        - path:
+            type: PathPrefix
+            value: /
+# Gatus check per httpRoute hostname and ingress host (uptime.example.test), alerting Slack.
+# `path` defaults to healthCheck.livenessPath, then healthCheck.path.
+uptime:
+  enabled: true
+  # path: /healthz
+  interval: 1m
+# Raw passthrough for advanced cases (configMap, emptyDir, projected, hostPath, etc.)
+volumes: []
+volumeMounts: []
+strategy: {}
+# Optional Prometheus-backed Argo Rollouts ClusterAnalysisTemplate checks.
+# Enable per service once Prometheus is running; add rollout-envoy-http for Envoy HTTP 5xx checks.
+analysis:
+  enabled: false
+  startingStep: 1
+  templates:
+    - templateName: rollout-pod-health
+      clusterScope: true
+podAnnotations: {}
+# Annotations on the Rollout and Service objects themselves (not the pod template).
+# Example: protect from ArgoCD prune if this app's values file is ever removed from git:
+#   resourceAnnotations:
+#     argocd.argoproj.io/sync-options: Prune=false
+resourceAnnotations: {}
+imagePullSecrets: []
+# HTTP health-check probe. `path` is the fallback for both probes; set
+# `livenessPath` / `readinessPath` to use distinct endpoints (e.g. openclaw
+# exposes /healthz for liveness and /readyz for readiness separately).
+# Disabled per-service by overriding `healthCheck.enabled: false`.
+healthCheck:
+  enabled: true
+  path: /healthz
+  # livenessPath: /healthz
+  # readinessPath: /readyz
+  initialDelaySeconds: 10
+  periodSeconds: 15
+  timeoutSeconds: 5
+  failureThreshold: 3
+hpa:
+  enabled: false
+  minReplicas: 1
+  maxReplicas: 5
+pdb:
+  enabled: false
+  minAvailable: 1
+imageUpdater:
+  enabled: false
+  writeBackMethod: argocd

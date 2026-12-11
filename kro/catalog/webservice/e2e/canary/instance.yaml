@@ -1,0 +1,21 @@
+apiVersion: kro.run/v1alpha1
+kind: Webservice
+metadata:
+  name: t-canary
+spec:
+  image:
+    repository: nginx
+    tag: "1.27"
+  rollout:
+    strategy: canary
+    steps:
+      - setWeight: 50
+  routes:
+    - name: default
+      hostnames: [t.example.com]
+  metrics:
+    podMonitor:
+      enabled: true
+    analysis:
+      enabled: true
+      query: vector(1)

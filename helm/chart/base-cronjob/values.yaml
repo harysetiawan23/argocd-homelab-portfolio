@@ -1,0 +1,58 @@
+# Default values for base-cronjob.
+image:
+  repository: ""
+  tag: ""
+  pullPolicy: IfNotPresent
+imagePullSecrets: []
+
+# Cron schedule (required). Standard Kubernetes cron syntax.
+schedule: ""
+# Optional IANA time zone, e.g. "Asia/Jakarta". Requires Kubernetes >= 1.27.
+timeZone: ""
+# Pause the schedule without deleting the CronJob.
+suspend: false
+# Allow | Forbid | Replace
+concurrencyPolicy: Allow
+# Deadline (in seconds) for starting the job if it misses its scheduled time.
+startingDeadlineSeconds: null
+successfulJobsHistoryLimit: 3
+failedJobsHistoryLimit: 1
+
+job:
+  # Number of retries before marking the job as failed.
+  backoffLimit: 0
+  # Hard wall-clock limit on a single job run.
+  activeDeadlineSeconds: null
+  # Auto-delete finished jobs after this many seconds.
+  ttlSecondsAfterFinished: 300
+  # OnFailure | Never
+  restartPolicy: OnFailure
+
+command: []
+args: []
+env: []
+envFrom: []
+# See base-webservice/values.yaml for externalSecret; same shape applies here.
+# No Reloader annotation: each job run reads the current Secret.
+externalSecret: {}
+# See base-webservice/values.yaml for the full initContainers schema; same shape applies here.
+# Init containers are a NAMED MAP keyed by stable Image Updater alias.
+initContainers: {}
+persistence: []
+volumes: []
+volumeMounts: []
+resources: {}
+serviceAccountName: ""
+podAnnotations: {}
+
+imageUpdater:
+  enabled: false
+  # latest | semver | digest | name
+  strategy: latest
+  # Optional tag filter, e.g. "regexp:^v" or "regexp:^v[0-9]"
+  allowTags: ""
+  writeBackMethod: argocd
+  # gitConfig:
+  #   branch: master
+  #   repository: https://github.com/hary-devops/argocd-homelab.git
+  #   writeBackTarget: "helmvalues:application/cronjob/<name>/values-homelab.yaml"

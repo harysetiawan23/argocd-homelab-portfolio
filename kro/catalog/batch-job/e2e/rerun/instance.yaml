@@ -1,0 +1,10 @@
+apiVersion: kro.run/v1alpha1
+kind: BatchJob
+metadata:
+  name: t-batch
+spec:
+  image:
+    repository: busybox
+    tag: "1.37"
+  run: "1"
+  command: ["sh", "-c", "echo ok"]

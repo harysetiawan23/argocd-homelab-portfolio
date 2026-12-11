@@ -1,0 +1,9 @@
+apiVersion: chainsaw.kyverno.io/v1alpha2
+kind: Configuration
+metadata:
+  name: kro-catalog
+spec:
+  timeouts:
+    apply: 30s
+    assert: 90s
+    cleanup: 60s

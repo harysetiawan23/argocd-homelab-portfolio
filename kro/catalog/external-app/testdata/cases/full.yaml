@@ -1,0 +1,12 @@
+# Every optional field overridden
+apiVersion: kro.run/v1alpha1
+kind: ExternalApp
+metadata:
+  name: my-app
+  namespace: argocd
+spec:
+  repoURL: https://github.com/hary-devops/my-app.git
+  path: k8s/overlays/homelab
+  targetRevision: v1.2.0
+  project: homelab-platform
+  destinationNamespace: my-app

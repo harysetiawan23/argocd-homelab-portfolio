@@ -1,0 +1,26 @@
+apiVersion: kro.run/v1alpha1
+kind: Worker
+metadata:
+  name: jobs
+  namespace: jobs
+spec:
+  image:
+    repository: ghcr.io/example/worker
+    tag: sha-abc1234
+  replicas: 2
+  resourceAnnotations:
+    secret.reloader.stakater.com/reload: jobs-env
+  rollout:
+    maxSurge: "1"
+    maxUnavailable: "0"
+  metrics:
+    podMonitor:
+      enabled: true
+      portName: http
+    analysis:
+      enabled: true
+      query: vector(1)
+  configMap:
+    enabled: true
+    data:
+      QUEUE: default

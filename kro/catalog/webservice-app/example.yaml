@@ -1,0 +1,11 @@
+# Place at application/webservice-app/<name>/instance.yaml.
+# Set production.enabled once the first promotion PR has merged.
+apiVersion: kro.run/v1alpha1
+kind: WebserviceApp
+metadata:
+  name: example-api
+spec:
+  github:
+    description: Example API created from template-webservice
+  production:
+    enabled: false

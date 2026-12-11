@@ -1,0 +1,95 @@
+apiVersion: kro.run/v1alpha1
+kind: ResourceGraphDefinition
+metadata:
+  name: scheduled-job
+spec:
+  schema:
+    apiVersion: v1alpha1
+    kind: ScheduledJob
+    spec:
+      # ── Core job ──────────────────────────────────────────────────────
+      image:
+        repository: string
+        tag: string
+        pullPolicy: string | default="IfNotPresent"
+      schedule: string
+      # IANA name, e.g. Asia/Singapore
+      timeZone: string | default="Etc/UTC"
+      suspend: boolean | default=false
+      concurrencyPolicy: string | default="Allow"
+      successfulJobsHistoryLimit: integer | default=3
+      failedJobsHistoryLimit: integer | default=1
+      command: "[]string | default=[]"
+      args: "[]string | default=[]"
+      resources: object | default={}
+      env: "[]object | default=[]"
+      envFrom: "[]object | default=[]"
+      imagePullSecrets: "[]object | default=[]"
+      job:
+        backoffLimit: integer | default=0
+        restartPolicy: string | default="OnFailure"
+        ttlSecondsAfterFinished: integer | default=300
+        # 0 = no deadline
+        activeDeadlineSeconds: integer | default=0
+
+      # ── ConfigMap ─────────────────────────────────────────────────────
+      configMap:
+        enabled: boolean | default=false
+        data: object | default={}
+
+  resources:
+    # ── CronJob ─────────────────────────────────────────────────────────
+    - id: cronjob
+      template:
+        apiVersion: batch/v1
+        kind: CronJob
+        metadata:
+          name: ${schema.metadata.name}
+          labels:
+            app: ${schema.metadata.name}
+        spec:
+          schedule: ${schema.spec.schedule}
+          suspend: ${schema.spec.suspend}
+          concurrencyPolicy: ${schema.spec.concurrencyPolicy}
+          successfulJobsHistoryLimit: ${schema.spec.successfulJobsHistoryLimit}
+          failedJobsHistoryLimit: ${schema.spec.failedJobsHistoryLimit}
+          timeZone: ${schema.spec.timeZone}
+          # One expression so activeDeadlineSeconds can be omitted when 0
+          # (the Job API reads 0 as "fail at once")
+          jobTemplate: >-
+            ${{
+              "spec": {
+                "backoffLimit": schema.spec.job.backoffLimit,
+                "ttlSecondsAfterFinished": schema.spec.job.ttlSecondsAfterFinished,
+                ?"activeDeadlineSeconds": schema.spec.job.activeDeadlineSeconds > 0
+                  ? optional.of(schema.spec.job.activeDeadlineSeconds) : optional.none(),
+                "template": {
+                  "metadata": {"labels": {"app": schema.metadata.name}},
+                  "spec": {
+                    "restartPolicy": schema.spec.job.restartPolicy,
+                    "imagePullSecrets": schema.spec.imagePullSecrets,
+                    "containers": [{
+                      "name": "job",
+                      "image": schema.spec.image.repository + ":" + schema.spec.image.tag,
+                      "imagePullPolicy": schema.spec.image.pullPolicy,
+                      "command": schema.spec.command,
+                      "args": schema.spec.args,
+                      "resources": schema.spec.resources,
+                      "env": schema.spec.env,
+                      "envFrom": schema.spec.envFrom
+                    }]
+                  }
+                }
+              }
+            }}
+
+    # ── ConfigMap (conditional) ──────────────────────────────────────
+    - id: configmap
+      includeWhen:
+        - ${schema.spec.configMap.enabled}
+      template:
+        apiVersion: v1
+        kind: ConfigMap
+        metadata:
+          name: ${schema.metadata.name}
+        data: ${schema.spec.configMap.data}

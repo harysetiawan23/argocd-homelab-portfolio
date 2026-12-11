@@ -1,0 +1,89 @@
+apiVersion: repo.github.upbound.io/v1alpha1
+kind: RepositoryFile
+metadata:
+  name: chainsaw-app-previews
+spec:
+  managementPolicies: [Observe, Create, LateInitialize]
+  forProvider:
+    repository: chainsaw-app
+    file: deploy/argocd/previews.yaml
+---
+apiVersion: repo.github.upbound.io/v1alpha1
+kind: RepositoryFile
+metadata:
+  name: chainsaw-app-production
+spec:
+  forProvider:
+    file: deploy/argocd/production.yaml
+---
+apiVersion: repo.github.upbound.io/v1alpha1
+kind: IssueLabels
+metadata:
+  name: chainsaw-app
+---
+apiVersion: repo.github.upbound.io/v1alpha1
+kind: Environment
+metadata:
+  name: chainsaw-app-production
+spec:
+  forProvider:
+    environment: production
+---
+apiVersion: repo.github.upbound.io/v1alpha1
+kind: BranchProtection
+metadata:
+  name: chainsaw-app-main
+spec:
+  forProvider:
+    pattern: main
+    repositoryIdRef:
+      name: chainsaw-app
+---
+apiVersion: repo.github.upbound.io/v1alpha1
+kind: RepositoryFile
+metadata:
+  name: chainsaw-app-common-values
+spec:
+  forProvider:
+    file: deploy/environments/common.json
+---
+apiVersion: argoproj.io/v1alpha1
+kind: AppProject
+metadata:
+  name: chainsaw-app
+  namespace: argocd
+---
+# Every environment shares one template and one set of values files
+apiVersion: argoproj.io/v1alpha1
+kind: ApplicationSet
+metadata:
+  name: chainsaw-app
+  namespace: argocd
+spec:
+  generators:
+    - pullRequest:
+        values:
+          env: pr-{{.number}}
+          profile: preview
+    - scmProvider:
+        values:
+          env: qa
+          profile: qa
+          tag: sha-{{.sha}}
+    - list:
+        elements: []
+  template:
+    metadata:
+      name: chainsaw-app-{{.values.env}}
+    spec:
+      project: chainsaw-app
+      source:
+        repoURL: git@github.com:hary-devops/chainsaw-app.git
+        targetRevision: main
+        helm:
+          releaseName: chainsaw-app-{{.values.env}}
+          valueFiles:
+            - ../../deploy/environments/common.json
+            - ../../deploy/environments/{{.values.profile}}.json
+      destination:
+        namespace: chainsaw-app-{{.values.env}}

@@ -1,0 +1,5 @@
+apiVersion: kro.run/v1alpha1
+kind: WebserviceApp
+metadata:
+  name: chainsaw-app
+spec: {}

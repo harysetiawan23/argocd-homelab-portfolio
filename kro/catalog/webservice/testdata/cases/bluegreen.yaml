@@ -1,0 +1,13 @@
+apiVersion: kro.run/v1alpha1
+kind: Webservice
+metadata:
+  name: demo-bg
+  namespace: demo
+spec:
+  image:
+    repository: ghcr.io/example/demo
+    tag: v1.0.0
+  rollout:
+    strategy: blueGreen
+    autoPromotionEnabled: false
+    scaleDownDelaySeconds: 60

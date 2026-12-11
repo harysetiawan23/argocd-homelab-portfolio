@@ -1,0 +1,9 @@
+# Only the required fields
+apiVersion: kro.run/v1alpha1
+kind: ExternalApp
+metadata:
+  name: my-app
+  namespace: argocd
+spec:
+  repoURL: git@github.com:hary-devops/my-app.git
+  path: deploy/chart

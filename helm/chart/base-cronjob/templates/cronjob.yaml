@@ -1,0 +1,111 @@
+{{- if not .Values.schedule }}
+{{- fail "base-cronjob: .Values.schedule is required (e.g. \"*/5 * * * *\")" }}
+{{- end }}
+apiVersion: batch/v1
+kind: CronJob
+metadata:
+  name: {{ include "base-cronjob.fullname" . }}
+  labels:
+    {{- include "base-cronjob.labels" . | nindent 4 }}
+spec:
+  schedule: {{ .Values.schedule | quote }}
+  {{- with .Values.timeZone }}
+  timeZone: {{ . | quote }}
+  {{- end }}
+  suspend: {{ .Values.suspend | default false }}
+  concurrencyPolicy: {{ .Values.concurrencyPolicy | default "Allow" }}
+  {{- with .Values.startingDeadlineSeconds }}
+  startingDeadlineSeconds: {{ . }}
+  {{- end }}
+  successfulJobsHistoryLimit: {{ .Values.successfulJobsHistoryLimit | default 3 }}
+  failedJobsHistoryLimit: {{ .Values.failedJobsHistoryLimit | default 1 }}
+  jobTemplate:
+    spec:
+      {{- with .Values.job.activeDeadlineSeconds }}
+      activeDeadlineSeconds: {{ . }}
+      {{- end }}
+      backoffLimit: {{ .Values.job.backoffLimit | default 0 }}
+      {{- with .Values.job.ttlSecondsAfterFinished }}
+      ttlSecondsAfterFinished: {{ . }}
+      {{- end }}
+      template:
+        metadata:
+          labels:
+            {{- include "base-cronjob.selectorLabels" . | nindent 12 }}
+          {{- $imageUpdaterEnabled := .Values.imageUpdater.enabled -}}
+          {{- if or .Values.podAnnotations $imageUpdaterEnabled }}
+          annotations:
+            {{- with .Values.podAnnotations }}
+            {{- toYaml . | nindent 12 }}
+            {{- end }}
+            {{- if $imageUpdaterEnabled }}
+            argocd-image-updater.argoproj.io/image-list: {{ .Release.Name }}={{ .Values.image.repository }}{{ include "base-cronjob.imageUpdaterInitImageListFragment" . }}
+            argocd-image-updater.argoproj.io/{{ .Release.Name }}.update-strategy: {{ .Values.imageUpdater.strategy | default "latest" }}
+            {{- with .Values.imageUpdater.allowTags }}
+            argocd-image-updater.argoproj.io/{{ $.Release.Name }}.allow-tags: {{ . | quote }}
+            {{- end }}
+            {{- include "base-cronjob.imageUpdaterInitAnnotations" . | nindent 12 }}
+            {{- end }}
+          {{- end }}
+        spec:
+          restartPolicy: {{ .Values.job.restartPolicy | default "OnFailure" }}
+          {{- with .Values.serviceAccountName }}
+          serviceAccountName: {{ . }}
+          {{- end }}
+          {{- with .Values.imagePullSecrets }}
+          imagePullSecrets:
+            {{- toYaml . | nindent 12 }}
+          {{- end }}
+          {{- include "base-cronjob.renderInitContainers" . | nindent 10 }}
+          containers:
+            - name: job
+              image: "{{ .Values.image.repository }}:{{ .Values.image.tag | default .Chart.AppVersion }}"
+              imagePullPolicy: {{ .Values.image.pullPolicy | default "IfNotPresent" }}
+              {{- with .Values.command }}
+              command: {{ . | toJson }}
+              {{- end }}
+              {{- with .Values.args }}
+              args: {{ . | toJson }}
+              {{- end }}
+              {{- with .Values.env }}
+              env:
+                {{- toYaml . | nindent 16 }}
+              {{- end }}
+              {{- if or .Values.envFrom .Values.externalSecret }}
+              envFrom:
+                {{- with .Values.envFrom }}
+                {{- toYaml . | nindent 16 }}
+                {{- end }}
+                {{- if .Values.externalSecret }}
+                - secretRef:
+                    name: {{ include "base-cronjob.fullname" . }}-env
+                {{- end }}
+              {{- end }}
+              {{- with .Values.resources }}
+              resources:
+                {{- toYaml . | nindent 16 }}
+              {{- end }}
+              {{- if or .Values.persistence .Values.volumeMounts }}
+              volumeMounts:
+                {{- range .Values.persistence }}
+                - name: {{ .name }}
+                  mountPath: {{ .mountPath }}
+                  {{- with .subPath }}
+                  subPath: {{ . }}
+                  {{- end }}
+                {{- end }}
+                {{- with .Values.volumeMounts }}
+                {{- toYaml . | nindent 16 }}
+                {{- end }}
+              {{- end }}
+          {{- if or .Values.persistence .Values.volumes }}
+          volumes:
+            {{- range .Values.persistence }}
+            - name: {{ .name }}
+              persistentVolumeClaim:
+                claimName: {{ include "base-cronjob.fullname" $ }}-{{ .name }}
+            {{- end }}
+            {{- with .Values.volumes }}
+            {{- toYaml . | nindent 12 }}
+            {{- end }}
+          {{- end }}

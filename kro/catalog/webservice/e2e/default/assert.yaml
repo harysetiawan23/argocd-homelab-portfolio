@@ -1,0 +1,23 @@
+apiVersion: argoproj.io/v1alpha1
+kind: Rollout
+metadata:
+  name: t-default
+spec:
+  strategy:
+    canary:
+      stableService: t-default
+      canaryService: t-default-canary
+      steps:
+        - setWeight: 20
+        - pause:
+            duration: 10s
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: t-default
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: t-default-canary

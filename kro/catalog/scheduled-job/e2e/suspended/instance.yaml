@@ -1,0 +1,11 @@
+apiVersion: kro.run/v1alpha1
+kind: ScheduledJob
+metadata:
+  name: t-scheduled
+spec:
+  image:
+    repository: busybox
+    tag: "1.37"
+  schedule: "*/5 * * * *"
+  suspend: true
+  command: ["sh", "-c", "echo ok"]

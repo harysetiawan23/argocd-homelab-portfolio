@@ -1,0 +1,35 @@
+# HTTPRoute with Helm httpRoute parity, shaped like invoice-frontend: several
+# hostnames on the public gateway's http and https listeners, the
+# X-Forwarded-Proto filter, and path rules sending /api to another port.
+apiVersion: kro.run/v1alpha1
+kind: Webservice
+metadata:
+  name: front
+  namespace: front
+spec:
+  image:
+    repository: ghcr.io/example/front
+    tag: v1.0.0
+  ports:
+    - name: http
+      containerPort: 3000
+    - name: api
+      containerPort: 8081
+  routes:
+    - name: private
+      hostnames: [front.example.test]
+    - name: public
+      hostnames: [front.example.com, www.front.example.com]
+      gateway: example-gateway-public
+      sectionNames: [http, https]
+      forwardedProto: https
+      rules:
+        - matches:
+            - path:
+                type: PathPrefix
+                value: /api
+          backendPort: 8081
+        - matches:
+            - path:
+                type: PathPrefix
+                value: /

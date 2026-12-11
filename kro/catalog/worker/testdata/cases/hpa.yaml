@@ -1,0 +1,14 @@
+apiVersion: kro.run/v1alpha1
+kind: Worker
+metadata:
+  name: jobs
+  namespace: jobs
+spec:
+  image:
+    repository: ghcr.io/example/worker
+    tag: v1.0.0
+  hpa:
+    enabled: true
+    minReplicas: 2
+    maxReplicas: 4
+    targetCPUUtilization: 70

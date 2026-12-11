@@ -1,0 +1,6 @@
+apiVersion: v2
+name: base-cronjob
+description: A base Helm chart for self-managed scheduled jobs (CronJob)
+type: application
+version: 0.1.0
+appVersion: "1.0.0"

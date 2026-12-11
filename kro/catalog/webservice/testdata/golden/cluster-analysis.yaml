@@ -1,0 +1,116 @@
+# id: service
+apiVersion: v1
+kind: Service
+metadata:
+  annotations: {}
+  labels:
+    app: my-api
+  name: my-api
+spec:
+  ports:
+  - name: http
+    port: 80
+    protocol: TCP
+    targetPort: http
+  selector:
+    app: my-api
+  type: ClusterIP
+---
+# id: canaryService
+apiVersion: v1
+kind: Service
+metadata:
+  annotations: {}
+  labels:
+    app: my-api
+  name: my-api-canary
+spec:
+  ports:
+  - name: http
+    port: 80
+    protocol: TCP
+    targetPort: http
+  selector:
+    app: my-api
+  type: ClusterIP
+---
+# id: rolloutCanary
+apiVersion: argoproj.io/v1alpha1
+kind: Rollout
+metadata:
+  annotations: {}
+  labels:
+    app: my-api
+  name: my-api
+spec:
+  replicas: 1
+  revisionHistoryLimit: 3
+  selector:
+    matchLabels:
+      app: my-api
+  strategy:
+    canary:
+      analysis:
+        args:
+        - name: namespace
+          value: default
+        - name: rollout-name
+          value: my-api
+        startingStep: 1
+        templates:
+        - clusterScope: true
+          templateName: rollout-pod-health
+        - clusterScope: true
+          templateName: rollout-envoy-http
+      canaryService: my-api-canary
+      maxSurge: 25%
+      maxUnavailable: 25%
+      stableService: my-api
+      steps:
+      - setWeight: 20
+      - pause:
+          duration: 10s
+  template:
+    metadata:
+      annotations: {}
+      labels:
+        app: my-api
+    spec:
+      containers:
+      - args: []
+        command: []
+        env: []
+        envFrom: []
+        image: ghcr.io/hary-devops/my-api:v1.0.0
+        imagePullPolicy: IfNotPresent
+        livenessProbe:
+          failureThreshold: 3
+          httpGet:
+            path: /healthz
+            port: http
+          initialDelaySeconds: 10
+          periodSeconds: 15
+          timeoutSeconds: 5
+        name: web
+        ports:
+        - containerPort: 80
+          name: http
+          protocol: TCP
+        readinessProbe:
+          failureThreshold: 3
+          httpGet:
+            path: /healthz
+            port: http
+          initialDelaySeconds: 10
+          periodSeconds: 15
+          timeoutSeconds: 5
+        resources: {}
+        volumeMounts: []
+      imagePullSecrets: []
+      initContainers: []
+      volumes: []
+---
+# instance status
+status:
+  canaryService: my-api-canary
+  stableService: my-api

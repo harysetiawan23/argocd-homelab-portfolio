@@ -1,0 +1,46 @@
+# id: cronjob
+apiVersion: batch/v1
+kind: CronJob
+metadata:
+  labels:
+    app: nightly
+  name: nightly
+spec:
+  concurrencyPolicy: Forbid
+  failedJobsHistoryLimit: 1
+  jobTemplate:
+    spec:
+      activeDeadlineSeconds: 36000
+      backoffLimit: 0
+      template:
+        metadata:
+          labels:
+            app: nightly
+        spec:
+          containers:
+          - args:
+            - --full
+            command:
+            - /app/sync
+            env: []
+            envFrom: []
+            image: ghcr.io/example/sync:sha-abc1234
+            imagePullPolicy: IfNotPresent
+            name: job
+            resources: {}
+          imagePullSecrets: []
+          restartPolicy: OnFailure
+      ttlSecondsAfterFinished: 300
+  schedule: 0 2 * * *
+  successfulJobsHistoryLimit: 3
+  suspend: true
+  timeZone: Asia/Singapore
+---
+# id: configmap
+apiVersion: v1
+data:
+  MODE: full
+kind: ConfigMap
+metadata:
+  name: nightly
+---

@@ -1,0 +1,53 @@
+apiVersion: kro.run/v1alpha1
+kind: Webservice
+metadata:
+  name: t-parity
+spec:
+  fullnameOverride: t-parity-api
+  image:
+    repository: nginx
+    tag: "1.27"
+  command: [nginx, -g, daemon off;]
+  podAnnotations:
+    example.com/pod: "true"
+  resourceAnnotations:
+    argocd.argoproj.io/sync-options: Prune=false
+  initContainers:
+    2-second:
+      image:
+        repository: busybox
+        tag: "1.37"
+      command: ["true"]
+    1-first:
+      image:
+        repository: busybox
+        tag: "1.37"
+      command: ["true"]
+      volumeMounts:
+        - name: state
+          mountPath: /state
+  persistence:
+    - name: state
+      mountPath: /state
+      size: 1Gi
+  service:
+    type: NodePort
+  healthCheck:
+    enabled: false
+  routes:
+    - name: public
+      hostnames: [parity.example.com, www.parity.example.com]
+      sectionNames: [http, https]
+      forwardedProto: https
+      rules:
+        - matches:
+            - path:
+                type: PathPrefix
+                value: /api
+        - {}
+  ingress:
+    enabled: true
+    hosts:
+      - host: parity.example.com
+        paths:
+          - path: /

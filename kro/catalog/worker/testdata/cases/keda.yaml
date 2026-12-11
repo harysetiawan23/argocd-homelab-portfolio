@@ -1,0 +1,22 @@
+apiVersion: kro.run/v1alpha1
+kind: Worker
+metadata:
+  name: jobs
+  namespace: jobs
+spec:
+  image:
+    repository: ghcr.io/example/worker
+    tag: v1.0.0
+  healthCheck:
+    enabled: false
+  keda:
+    enabled: true
+    minReplicaCount: 0
+    maxReplicaCount: 10
+    triggers:
+      - type: kafka
+        metadata:
+          bootstrapServers: kafka.kafka.svc:9092
+          consumerGroup: jobs
+          topic: jobs
+          lagThreshold: "50"

@@ -1,0 +1,73 @@
+{{- if and .Values.migrations .Values.migrations.enabled }}
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: {{ include "base-webservice.fullname" . }}-migrate
+  namespace: {{ .Release.Namespace | quote }}
+  labels:
+    {{- include "base-webservice.labels" . | nindent 4 }}
+    app.kubernetes.io/component: migration
+  annotations:
+    # ArgoCD PreSync hook - runs before deployment
+    argocd.argoproj.io/hook: PreSync
+    # Delete completed jobs before creating new ones
+    argocd.argoproj.io/hook-delete-policy: BeforeHookCreation
+    # Sync wave 0 - run before main sync (wave 1+)
+    argocd.argoproj.io/sync-wave: "-1"
+    {{- if .Values.migrations.image }}
+    # Image updater annotations for migration image
+    argocd-image-updater.argoproj.io/image-list: "migration-image={{ .Values.migrations.image.repository }}"
+    argocd-image-updater.argoproj.io/migration-image.update-strategy: {{ .Values.migrationImageUpdater.strategy | default "latest" }}
+    {{- with .Values.migrationImageUpdater.allowTags }}
+    argocd-image-updater.argoproj.io/migration-image.allow-tags: {{ . | quote }}
+    {{- end }}
+    argocd-image-updater.argoproj.io/migration-image.helm.image-name: migrations.image.repository
+    argocd-image-updater.argoproj.io/migration-image.helm.image-tag: migrations.image.tag
+    argocd-image-updater.argoproj.io/write-back-method: {{ .Values.migrationImageUpdater.writeBackMethod | default "git:secret:argocd/git-creds" }}
+    argocd-image-updater.argoproj.io/write-back-target: "helmvalues:application/webservice/invoice-service/values-homelab.yaml"
+    argocd-image-updater.argoproj.io/git-branch: {{ .Values.migrationImageUpdater.gitConfig.branch | default "master" }}
+    argocd-image-updater.argoproj.io/git-repository: {{ .Values.migrationImageUpdater.gitConfig.repository | default "https://github.com/hary-devops/argocd-homelab.git" }}
+    {{- end }}
+spec:
+  backoffLimit: 3
+  activeDeadlineSeconds: 300
+  ttlSecondsAfterFinished: 86400
+  template:
+    metadata:
+      labels:
+        {{- include "base-webservice.selectorLabels" . | nindent 8 }}
+        app.kubernetes.io/component: migration
+    spec:
+      {{- with .Values.imagePullSecrets }}
+      imagePullSecrets:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      serviceAccountName: default
+      restartPolicy: Never
+      containers:
+        - name: migrate
+          {{- if .Values.migrations.image }}
+          image: "{{ .Values.migrations.image.repository }}:{{ .Values.migrations.image.tag }}"
+          imagePullPolicy: {{ .Values.migrations.image.pullPolicy | default "IfNotPresent" }}
+          {{- else }}
+          image: "{{ .Values.image.repository }}:{{ .Values.image.tag | default .Chart.AppVersion }}"
+          imagePullPolicy: {{ .Values.image.pullPolicy | default "IfNotPresent" }}
+          {{- end }}
+
+          {{- with .Values.env }}
+          env:
+            {{- toYaml . | nindent 12 }}
+          {{- end }}
+          {{- with .Values.migrations.resources }}
+          resources:
+            {{- toYaml . | nindent 12 }}
+          {{- else }}
+          resources:
+            requests:
+              memory: "256Mi"
+              cpu: "250m"
+            limits:
+              memory: "512Mi"
+              cpu: "500m"
+          {{- end }}
+{{- end }}

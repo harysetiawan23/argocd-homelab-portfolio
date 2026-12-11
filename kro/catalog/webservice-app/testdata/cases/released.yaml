@@ -1,0 +1,22 @@
+# After the first promotion PR: production enabled with its own hostname,
+# HTTPS routes, reviewers, https repository URLs and no branch protection.
+apiVersion: kro.run/v1alpha1
+kind: WebserviceApp
+metadata:
+  name: orders
+  namespace: orders
+spec:
+  version: 1.2.0
+  github:
+    owner: Hary-DevOps
+    description: Orders API
+    productionReviewers: [1234567]
+    branchProtection:
+      enabled: false
+  argocd:
+    repoProtocol: https
+  routing:
+    httpsEnabled: true
+  production:
+    enabled: true
+    hostname: orders.example.com

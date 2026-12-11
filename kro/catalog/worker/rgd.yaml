@@ -1,0 +1,253 @@
+apiVersion: kro.run/v1alpha1
+kind: ResourceGraphDefinition
+metadata:
+  name: worker
+spec:
+  schema:
+    apiVersion: v1alpha1
+    kind: Worker
+    spec:
+      # ── Core app ──────────────────────────────────────────────────────
+      image:
+        repository: string
+        tag: string
+        pullPolicy: string | default="IfNotPresent"
+      replicas: integer | default=1
+      resources: object | default={}
+      env: "[]object | default=[]"
+      envFrom: "[]object | default=[]"
+      imagePullSecrets: "[]object | default=[]"
+      # Annotations on the Rollout itself (not the pod template), e.g. Reloader's
+      resourceAnnotations: "map[string]string | default={}"
+      port: integer | default=8080
+      command: "[]string | default=[]"
+      args: "[]string | default=[]"
+
+      # ── Health checks — liveness + readiness probes ───────────────────
+      healthCheck:
+        enabled: boolean | default=true
+        path: string | default="/healthz"
+        initialDelaySeconds: integer | default=10
+        periodSeconds: integer | default=15
+        timeoutSeconds: integer | default=5
+        failureThreshold: integer | default=3
+
+      # ── Release: rollout control ──────────────────────────────────────
+      # Canary only: a worker takes no traffic, so steps shift replica
+      # counts (no Services, no traffic routing, no blueGreen).
+      rollout:
+        # Argo Rollouts steps, e.g. [{setWeight: 20}, {pause: {duration: 10s}}]
+        steps: '[]object | default=[{"setWeight":20},{"pause":{"duration":"10s"}}]'
+        maxSurge: string | default="25%"
+        maxUnavailable: string | default="25%"
+        revisionHistoryLimit: integer | default=3
+
+      # ── Release: rollout metrics ──────────────────────────────────────
+      metrics:
+        enabled: boolean | default=true
+        # Prometheus Operator PodMonitor scraping the app itself
+        podMonitor:
+          enabled: boolean | default=false
+          portName: string | default="metrics"
+          path: string | default="/metrics"
+          interval: string | default="30s"
+        # Gate canary steps on success rate; aborts the rollout on failure
+        analysis:
+          enabled: boolean | default=false
+          prometheusAddress: string | default="http://prometheus.monitoring.svc:9090"
+          query: string | default=""
+          successCondition: string | default="result[0] >= 0.95"
+          interval: string | default="30s"
+          count: integer | default=5
+        # Cluster-wide Prometheus ClusterAnalysisTemplate (rollout-pod-health)
+        clusterAnalysis:
+          enabled: boolean | default=false
+          startingStep: integer | default=1
+          podHealth: boolean | default=true
+
+      # ── Scaling: hpa or keda; keda wins when both are on ──────────────
+      hpa:
+        enabled: boolean | default=false
+        minReplicas: integer | default=1
+        maxReplicas: integer | default=5
+        targetCPUUtilization: integer | default=80
+      # KEDA ScaledObject targeting the Rollout, e.g. a queue-length trigger.
+      # triggers: KEDA trigger list [{type, metadata, authenticationRef?}]
+      keda:
+        enabled: boolean | default=false
+        minReplicaCount: integer | default=1
+        maxReplicaCount: integer | default=5
+        pollingInterval: integer | default=30
+        cooldownPeriod: integer | default=300
+        triggers: "[]object | default=[]"
+
+      # ── ConfigMap ─────────────────────────────────────────────────────
+      configMap:
+        enabled: boolean | default=false
+        data: object | default={}
+
+  resources:
+    # ── Rollout (canary by replica count) ──────────────────────────────
+    - id: rollout
+      template:
+        apiVersion: argoproj.io/v1alpha1
+        kind: Rollout
+        metadata:
+          name: ${schema.metadata.name}
+          labels:
+            app: ${schema.metadata.name}
+          annotations: ${schema.spec.resourceAnnotations}
+        spec:
+          replicas: ${schema.spec.replicas}
+          revisionHistoryLimit: ${schema.spec.rollout.revisionHistoryLimit}
+          selector:
+            matchLabels:
+              app: ${schema.metadata.name}
+          template:
+            metadata:
+              labels:
+                app: ${schema.metadata.name}
+            spec:
+              imagePullSecrets: ${schema.spec.imagePullSecrets}
+              # One expression so the probes can be omitted when healthCheck.enabled is false
+              containers:
+                - >-
+                  ${{
+                    "name": "worker",
+                    "image": schema.spec.image.repository + ":" + schema.spec.image.tag,
+                    "imagePullPolicy": schema.spec.image.pullPolicy,
+                    "command": schema.spec.command,
+                    "args": schema.spec.args,
+                    "ports": [{"name": "http", "containerPort": schema.spec.port, "protocol": "TCP"}],
+                    "resources": schema.spec.resources,
+                    "env": schema.spec.env,
+                    "envFrom": schema.spec.envFrom,
+                    ?"livenessProbe": schema.spec.healthCheck.enabled ? optional.of({
+                      "httpGet": {"path": schema.spec.healthCheck.path, "port": "http"},
+                      "initialDelaySeconds": schema.spec.healthCheck.initialDelaySeconds,
+                      "periodSeconds": schema.spec.healthCheck.periodSeconds,
+                      "timeoutSeconds": schema.spec.healthCheck.timeoutSeconds,
+                      "failureThreshold": schema.spec.healthCheck.failureThreshold
+                    }) : optional.none(),
+                    ?"readinessProbe": schema.spec.healthCheck.enabled ? optional.of({
+                      "httpGet": {"path": schema.spec.healthCheck.path, "port": "http"},
+                      "initialDelaySeconds": schema.spec.healthCheck.initialDelaySeconds,
+                      "periodSeconds": schema.spec.healthCheck.periodSeconds,
+                      "timeoutSeconds": schema.spec.healthCheck.timeoutSeconds,
+                      "failureThreshold": schema.spec.healthCheck.failureThreshold
+                    }) : optional.none()
+                  }}
+          strategy:
+            canary: >-
+              ${{
+                "maxSurge": schema.spec.rollout.maxSurge,
+                "maxUnavailable": schema.spec.rollout.maxUnavailable,
+                "steps": schema.spec.rollout.steps,
+                ?"analysis": (schema.spec.metrics.enabled && schema.spec.metrics.clusterAnalysis.enabled && schema.spec.metrics.clusterAnalysis.podHealth) ? optional.of({
+                  "startingStep": schema.spec.metrics.clusterAnalysis.startingStep,
+                  "templates": [{"templateName": "rollout-pod-health", "clusterScope": true}],
+                  "args": [
+                    {"name": "namespace", "value": schema.metadata.namespace},
+                    {"name": "rollout-name", "value": schema.metadata.name}
+                  ]
+                }) : optional.none()
+              }}
+
+    # ── ConfigMap (conditional) ──────────────────────────────────────
+    - id: configmap
+      includeWhen:
+        - ${schema.spec.configMap.enabled}
+      template:
+        apiVersion: v1
+        kind: ConfigMap
+        metadata:
+          name: ${schema.metadata.name}
+        data: ${schema.spec.configMap.data}
+
+    # ── Rollout metrics: scrape the app ────────────────────────────────
+    - id: podMonitor
+      includeWhen:
+        - ${schema.spec.metrics.enabled && schema.spec.metrics.podMonitor.enabled}
+      template:
+        apiVersion: monitoring.coreos.com/v1
+        kind: PodMonitor
+        metadata:
+          name: ${schema.metadata.name}
+          labels:
+            app: ${schema.metadata.name}
+        spec:
+          selector:
+            matchLabels:
+              app: ${schema.metadata.name}
+          podMetricsEndpoints:
+            - port: ${schema.spec.metrics.podMonitor.portName}
+              path: ${schema.spec.metrics.podMonitor.path}
+              interval: ${schema.spec.metrics.podMonitor.interval}
+
+    # ── Rollout metrics: success-rate analysis ─────────────────────────
+    - id: analysisTemplate
+      includeWhen:
+        - ${schema.spec.metrics.enabled && schema.spec.metrics.analysis.enabled}
+      template:
+        apiVersion: argoproj.io/v1alpha1
+        kind: AnalysisTemplate
+        metadata:
+          name: ${schema.metadata.name + "-success-rate"}
+          labels:
+            app: ${schema.metadata.name}
+        spec:
+          metrics:
+            - name: success-rate
+              interval: ${schema.spec.metrics.analysis.interval}
+              count: ${schema.spec.metrics.analysis.count}
+              successCondition: ${schema.spec.metrics.analysis.successCondition}
+              provider:
+                prometheus:
+                  address: ${schema.spec.metrics.analysis.prometheusAddress}
+                  query: ${schema.spec.metrics.analysis.query}
+
+    # ── HorizontalPodAutoscaler (targets the Rollout) ──────────────────
+    # Skipped when keda is on: KEDA creates its own HPA for the Rollout,
+    # and two HPAs on one target fight over replicas.
+    - id: hpa
+      includeWhen:
+        - ${schema.spec.hpa.enabled && !schema.spec.keda.enabled}
+      template:
+        apiVersion: autoscaling/v2
+        kind: HorizontalPodAutoscaler
+        metadata:
+          name: ${schema.metadata.name}
+        spec:
+          scaleTargetRef:
+            apiVersion: argoproj.io/v1alpha1
+            kind: Rollout
+            name: ${rollout.metadata.name}
+          minReplicas: ${schema.spec.hpa.minReplicas}
+          maxReplicas: ${schema.spec.hpa.maxReplicas}
+          metrics:
+            - type: Resource
+              resource:
+                name: cpu
+                target:
+                  type: Utilization
+                  averageUtilization: ${schema.spec.hpa.targetCPUUtilization}
+
+    # ── KEDA ScaledObject (targets the Rollout) ────────────────────────
+    - id: scaledObject
+      includeWhen:
+        - ${schema.spec.keda.enabled}
+      template:
+        apiVersion: keda.sh/v1alpha1
+        kind: ScaledObject
+        metadata:
+          name: ${schema.metadata.name}
+        spec:
+          scaleTargetRef:
+            apiVersion: argoproj.io/v1alpha1
+            kind: Rollout
+            name: ${rollout.metadata.name}
+          minReplicaCount: ${schema.spec.keda.minReplicaCount}
+          maxReplicaCount: ${schema.spec.keda.maxReplicaCount}
+          pollingInterval: ${schema.spec.keda.pollingInterval}
+          cooldownPeriod: ${schema.spec.keda.cooldownPeriod}
+          triggers: ${schema.spec.keda.triggers}

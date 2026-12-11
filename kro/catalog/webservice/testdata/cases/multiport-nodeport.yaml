@@ -1,0 +1,34 @@
+# Extra ports on a NodePort Service (like invoice-backend / ranna-integration),
+# with probes switched off for an app that has no HTTP health endpoint. The
+# canary Service stays ClusterIP so the node ports are not claimed twice.
+apiVersion: kro.run/v1alpha1
+kind: Webservice
+metadata:
+  name: multi
+  namespace: multi
+spec:
+  image:
+    repository: ghcr.io/example/multi
+    tag: v1.0.0
+  ports:
+    - name: web
+      containerPort: 3000
+      servicePort: 80
+      nodePort: 32080
+    - name: grpc
+      containerPort: 9090
+  service:
+    type: NodePort
+  healthCheck:
+    enabled: false
+  routes:
+    - name: default
+  ingress:
+    enabled: true
+    hosts:
+      - host: multi.example.com
+        paths:
+          - path: /
+          - path: /rpc
+            pathType: Exact
+            portName: grpc

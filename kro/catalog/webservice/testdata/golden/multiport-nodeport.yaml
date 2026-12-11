@@ -1,0 +1,149 @@
+# id: service
+apiVersion: v1
+kind: Service
+metadata:
+  annotations: {}
+  labels:
+    app: multi
+  name: multi
+spec:
+  ports:
+  - name: web
+    nodePort: 32080
+    port: 80
+    protocol: TCP
+    targetPort: web
+  - name: grpc
+    port: 9090
+    protocol: TCP
+    targetPort: grpc
+  selector:
+    app: multi
+  type: NodePort
+---
+# id: canaryService
+apiVersion: v1
+kind: Service
+metadata:
+  annotations: {}
+  labels:
+    app: multi
+  name: multi-canary
+spec:
+  ports:
+  - name: web
+    port: 80
+    protocol: TCP
+    targetPort: web
+  - name: grpc
+    port: 9090
+    protocol: TCP
+    targetPort: grpc
+  selector:
+    app: multi
+  type: ClusterIP
+---
+# id: rolloutCanary
+apiVersion: argoproj.io/v1alpha1
+kind: Rollout
+metadata:
+  annotations: {}
+  labels:
+    app: multi
+  name: multi
+spec:
+  replicas: 1
+  revisionHistoryLimit: 3
+  selector:
+    matchLabels:
+      app: multi
+  strategy:
+    canary:
+      canaryService: multi-canary
+      maxSurge: 25%
+      maxUnavailable: 25%
+      stableService: multi
+      steps:
+      - setWeight: 20
+      - pause:
+          duration: 10s
+  template:
+    metadata:
+      annotations: {}
+      labels:
+        app: multi
+    spec:
+      containers:
+      - args: []
+        command: []
+        env: []
+        envFrom: []
+        image: ghcr.io/example/multi:v1.0.0
+        imagePullPolicy: IfNotPresent
+        name: web
+        ports:
+        - containerPort: 3000
+          name: web
+          protocol: TCP
+        - containerPort: 9090
+          name: grpc
+          protocol: TCP
+        resources: {}
+        volumeMounts: []
+      imagePullSecrets: []
+      initContainers: []
+      volumes: []
+---
+# id: httproutes
+apiVersion: gateway.networking.k8s.io/v1
+kind: HTTPRoute
+metadata:
+  name: multi-default
+spec:
+  hostnames: []
+  parentRefs:
+  - name: example-gateway-private
+    namespace: example-gateway-system
+    sectionName: http
+  rules:
+  - backendRefs:
+    - name: multi
+      port: 80
+      weight: 100
+    - name: multi-canary
+      port: 80
+      weight: 0
+---
+# id: ingress
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  annotations: {}
+  labels:
+    app: multi
+  name: multi
+spec:
+  rules:
+  - host: multi.example.com
+    http:
+      paths:
+      - backend:
+          service:
+            name: multi
+            port:
+              name: web
+        path: /
+        pathType: Prefix
+      - backend:
+          service:
+            name: multi
+            port:
+              name: grpc
+        path: /rpc
+        pathType: Exact
+  tls: []
+---
+# instance status
+status:
+  canaryService: multi-canary
+  stableService: multi

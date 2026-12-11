@@ -1,0 +1,39 @@
+{{- if and .Values.imageUpdater .Values.imageUpdater.enabled }}
+apiVersion: argocd-image-updater.argoproj.io/v1alpha1
+kind: ImageUpdater
+metadata:
+  name: {{ include "base-worker.fullname" . }}
+  namespace: {{ .Values.imageUpdater.namespace | default "argocd" }}
+spec:
+  applicationRefs:
+    - namePattern: {{ .Values.imageUpdater.argoAppName | default .Release.Name | quote }}
+      writeBackConfig:
+        method: {{ .Values.imageUpdater.writeBackMethod | default "argocd" }}
+        {{- if .Values.imageUpdater.gitConfig }}
+        gitConfig:
+          {{- with .Values.imageUpdater.gitConfig }}
+          {{- if .branch }}
+          branch: {{ .branch | quote }}
+          {{- end }}
+          {{- if .repository }}
+          repository: {{ .repository | quote }}
+          {{- end }}
+          {{- if .writeBackTarget }}
+          writeBackTarget: {{ .writeBackTarget | quote }}
+          {{- end }}
+          {{- end }}
+        {{- end }}
+      images:
+        - alias: {{ .Release.Name }}
+          imageName: {{ .Values.image.repository }}
+          commonUpdateSettings:
+            updateStrategy: {{ .Values.imageUpdater.strategy | default "latest" }}
+            {{- with .Values.imageUpdater.allowTags }}
+            allowTags: {{ . | quote }}
+            {{- end }}
+          manifestTargets:
+            helm:
+              name: image.repository
+              tag: image.tag
+        {{- include "base-worker.imageUpdaterInitCREntries" . | nindent 8 }}
+{{- end }}

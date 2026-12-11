@@ -1,0 +1,15 @@
+apiVersion: kro.run/v1alpha1
+kind: Webservice
+metadata:
+  name: t-off
+spec:
+  image:
+    repository: nginx
+    tag: "1.27"
+  metrics:
+    enabled: false
+    podMonitor:
+      enabled: true
+    analysis:
+      enabled: true
+      query: vector(1)

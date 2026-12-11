@@ -1,0 +1,34 @@
+# KEDA's operator does not run in the test cluster (CRDs only), so this only
+# checks that kro creates the ScaledObject for the Rollout, and that keda
+# wins over hpa when both are on.
+apiVersion: chainsaw.kyverno.io/v1alpha1
+kind: Test
+metadata:
+  name: worker-keda
+spec:
+  steps:
+    - name: keda creates a ScaledObject
+      try:
+        - apply:
+            file: instance.yaml
+        - assert:
+            file: assert.yaml
+    - name: hpa is skipped while keda is on
+      try:
+        - patch:
+            resource:
+              apiVersion: kro.run/v1alpha1
+              kind: Worker
+              metadata:
+                name: t-worker-keda
+              spec:
+                hpa:
+                  enabled: true
+        - assert:
+            file: assert.yaml
+        - error:
+            resource:
+              apiVersion: autoscaling/v2
+              kind: HorizontalPodAutoscaler
+              metadata:
+                name: t-worker-keda

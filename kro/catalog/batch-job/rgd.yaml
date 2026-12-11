@@ -1,0 +1,79 @@
+apiVersion: kro.run/v1alpha1
+kind: ResourceGraphDefinition
+metadata:
+  name: batch-job
+spec:
+  schema:
+    apiVersion: v1alpha1
+    kind: BatchJob
+    spec:
+      # ── Core job ──────────────────────────────────────────────────────
+      image:
+        repository: string
+        tag: string
+        pullPolicy: string | default="IfNotPresent"
+      # Run id: the Job is named <metadata.name>-<run>. A Job's pod template
+      # is immutable, so change this to run again instead of editing the Job.
+      run: string | default="1"
+      command: "[]string | default=[]"
+      args: "[]string | default=[]"
+      resources: object | default={}
+      env: "[]object | default=[]"
+      envFrom: "[]object | default=[]"
+      imagePullSecrets: "[]object | default=[]"
+      # No ttlSecondsAfterFinished: kro would recreate a Job the TTL
+      # controller deleted, which runs it again.
+      job:
+        backoffLimit: integer | default=0
+        restartPolicy: string | default="Never"
+
+      # ── ConfigMap ─────────────────────────────────────────────────────
+      configMap:
+        enabled: boolean | default=false
+        data: object | default={}
+
+    status:
+      jobName: ${job.metadata.name}
+      succeeded: ${job.?status.?succeeded.orValue(0)}
+      failed: ${job.?status.?failed.orValue(0)}
+
+  resources:
+    # ── Job ─────────────────────────────────────────────────────────────
+    - id: job
+      template:
+        apiVersion: batch/v1
+        kind: Job
+        metadata:
+          name: ${schema.metadata.name + "-" + schema.spec.run}
+          labels:
+            app: ${schema.metadata.name}
+            batch-job.kro.run/run: ${schema.spec.run}
+        spec:
+          backoffLimit: ${schema.spec.job.backoffLimit}
+          template:
+            metadata:
+              labels:
+                app: ${schema.metadata.name}
+            spec:
+              restartPolicy: ${schema.spec.job.restartPolicy}
+              imagePullSecrets: ${schema.spec.imagePullSecrets}
+              containers:
+                - name: job
+                  image: ${schema.spec.image.repository + ":" + schema.spec.image.tag}
+                  imagePullPolicy: ${schema.spec.image.pullPolicy}
+                  command: ${schema.spec.command}
+                  args: ${schema.spec.args}
+                  resources: ${schema.spec.resources}
+                  env: ${schema.spec.env}
+                  envFrom: ${schema.spec.envFrom}
+
+    # ── ConfigMap (conditional) ──────────────────────────────────────
+    - id: configmap
+      includeWhen:
+        - ${schema.spec.configMap.enabled}
+      template:
+        apiVersion: v1
+        kind: ConfigMap
+        metadata:
+          name: ${schema.metadata.name}
+        data: ${schema.spec.configMap.data}

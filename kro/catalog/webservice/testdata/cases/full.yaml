@@ -1,0 +1,36 @@
+apiVersion: kro.run/v1alpha1
+kind: Webservice
+metadata:
+  name: demo
+  namespace: demo
+spec:
+  image:
+    repository: ghcr.io/example/demo
+    tag: sha-abc1234
+  port: 8080
+  replicas: 3
+  rollout:
+    strategy: canary
+    steps:
+      - setWeight: 20
+      - pause:
+          duration: 30s
+      - setWeight: 50
+  routes:
+    - name: public
+      hostnames: [demo.example.com]
+  metrics:
+    podMonitor:
+      enabled: true
+    analysis:
+      enabled: true
+      query: sum(rate(http_requests_total{code!~"5.."}[2m])) / sum(rate(http_requests_total[2m]))
+  hpa:
+    enabled: true
+    maxReplicas: 6
+  pdb:
+    enabled: true
+  configMap:
+    enabled: true
+    data:
+      LOG_LEVEL: info

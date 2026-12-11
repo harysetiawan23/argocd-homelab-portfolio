@@ -1,0 +1,17 @@
+apiVersion: keda.sh/v1alpha1
+kind: ScaledObject
+metadata:
+  name: t-worker-keda
+spec:
+  scaleTargetRef:
+    apiVersion: argoproj.io/v1alpha1
+    kind: Rollout
+    name: t-worker-keda
+  minReplicaCount: 0
+---
+apiVersion: kro.run/v1alpha1
+kind: Worker
+metadata:
+  name: t-worker-keda
+status:
+  state: ACTIVE

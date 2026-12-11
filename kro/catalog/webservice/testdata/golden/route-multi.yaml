@@ -1,0 +1,188 @@
+# id: service
+apiVersion: v1
+kind: Service
+metadata:
+  annotations: {}
+  labels:
+    app: front
+  name: front
+spec:
+  ports:
+  - name: http
+    port: 3000
+    protocol: TCP
+    targetPort: http
+  - name: api
+    port: 8081
+    protocol: TCP
+    targetPort: api
+  selector:
+    app: front
+  type: ClusterIP
+---
+# id: canaryService
+apiVersion: v1
+kind: Service
+metadata:
+  annotations: {}
+  labels:
+    app: front
+  name: front-canary
+spec:
+  ports:
+  - name: http
+    port: 3000
+    protocol: TCP
+    targetPort: http
+  - name: api
+    port: 8081
+    protocol: TCP
+    targetPort: api
+  selector:
+    app: front
+  type: ClusterIP
+---
+# id: rolloutCanary
+apiVersion: argoproj.io/v1alpha1
+kind: Rollout
+metadata:
+  annotations: {}
+  labels:
+    app: front
+  name: front
+spec:
+  replicas: 1
+  revisionHistoryLimit: 3
+  selector:
+    matchLabels:
+      app: front
+  strategy:
+    canary:
+      canaryService: front-canary
+      maxSurge: 25%
+      maxUnavailable: 25%
+      stableService: front
+      steps:
+      - setWeight: 20
+      - pause:
+          duration: 10s
+  template:
+    metadata:
+      annotations: {}
+      labels:
+        app: front
+    spec:
+      containers:
+      - args: []
+        command: []
+        env: []
+        envFrom: []
+        image: ghcr.io/example/front:v1.0.0
+        imagePullPolicy: IfNotPresent
+        livenessProbe:
+          failureThreshold: 3
+          httpGet:
+            path: /healthz
+            port: http
+          initialDelaySeconds: 10
+          periodSeconds: 15
+          timeoutSeconds: 5
+        name: web
+        ports:
+        - containerPort: 3000
+          name: http
+          protocol: TCP
+        - containerPort: 8081
+          name: api
+          protocol: TCP
+        readinessProbe:
+          failureThreshold: 3
+          httpGet:
+            path: /healthz
+            port: http
+          initialDelaySeconds: 10
+          periodSeconds: 15
+          timeoutSeconds: 5
+        resources: {}
+        volumeMounts: []
+      imagePullSecrets: []
+      initContainers: []
+      volumes: []
+---
+# id: httproutes
+apiVersion: gateway.networking.k8s.io/v1
+kind: HTTPRoute
+metadata:
+  name: front-private
+spec:
+  hostnames:
+  - front.example.test
+  parentRefs:
+  - name: example-gateway-private
+    namespace: example-gateway-system
+    sectionName: http
+  rules:
+  - backendRefs:
+    - name: front
+      port: 3000
+      weight: 100
+    - name: front-canary
+      port: 3000
+      weight: 0
+---
+# id: httproutes
+apiVersion: gateway.networking.k8s.io/v1
+kind: HTTPRoute
+metadata:
+  name: front-public
+spec:
+  hostnames:
+  - front.example.com
+  - www.front.example.com
+  parentRefs:
+  - name: example-gateway-public
+    namespace: example-gateway-system
+    sectionName: http
+  - name: example-gateway-public
+    namespace: example-gateway-system
+    sectionName: https
+  rules:
+  - backendRefs:
+    - name: front
+      port: 8081
+      weight: 100
+    - name: front-canary
+      port: 8081
+      weight: 0
+    filters:
+    - requestHeaderModifier:
+        set:
+        - name: X-Forwarded-Proto
+          value: https
+      type: RequestHeaderModifier
+    matches:
+    - path:
+        type: PathPrefix
+        value: /api
+  - backendRefs:
+    - name: front
+      port: 3000
+      weight: 100
+    - name: front-canary
+      port: 3000
+      weight: 0
+    filters:
+    - requestHeaderModifier:
+        set:
+        - name: X-Forwarded-Proto
+          value: https
+      type: RequestHeaderModifier
+    matches:
+    - path:
+        type: PathPrefix
+        value: /
+---
+# instance status
+status:
+  canaryService: front-canary
+  stableService: front

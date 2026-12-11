@@ -1,0 +1,42 @@
+# id: job
+apiVersion: batch/v1
+kind: Job
+metadata:
+  labels:
+    app: migrate
+    batch-job.kro.run/run: "2026-10-23"
+  name: migrate-2026-10-23
+spec:
+  backoffLimit: 2
+  template:
+    metadata:
+      labels:
+        app: migrate
+    spec:
+      containers:
+      - args:
+        - up
+        command:
+        - /app/migrate
+        env: []
+        envFrom: []
+        image: ghcr.io/example/migrate:sha-abc1234
+        imagePullPolicy: IfNotPresent
+        name: job
+        resources: {}
+      imagePullSecrets: []
+      restartPolicy: OnFailure
+---
+# id: configmap
+apiVersion: v1
+data:
+  MODE: up
+kind: ConfigMap
+metadata:
+  name: migrate
+---
+# instance status
+status:
+  failed: 0
+  jobName: migrate-2026-10-23
+  succeeded: 0

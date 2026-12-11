@@ -1,0 +1,60 @@
+# No Argo CD controller runs here, so only the Application object is checked.
+apiVersion: chainsaw.kyverno.io/v1alpha1
+kind: Test
+metadata:
+  name: external-app
+spec:
+  # Applications live in argocd, so the instance does too
+  namespace: argocd
+  steps:
+    - name: create the Application
+      try:
+        - apply:
+            file: instance.yaml
+        - assert:
+            resource:
+              apiVersion: argoproj.io/v1alpha1
+              kind: Application
+              metadata:
+                name: chainsaw-external
+                namespace: argocd
+              spec:
+                project: homelab-service
+                destination:
+                  namespace: default
+                source:
+                  repoURL: git@github.com:hary-devops/chainsaw-external.git
+                  path: deploy/chart
+                  targetRevision: main
+    - name: follow a path change
+      try:
+        - patch:
+            resource:
+              apiVersion: kro.run/v1alpha1
+              kind: ExternalApp
+              metadata:
+                name: chainsaw-external
+              spec:
+                path: deploy/other
+        - assert:
+            resource:
+              apiVersion: argoproj.io/v1alpha1
+              kind: Application
+              metadata:
+                name: chainsaw-external
+                namespace: argocd
+              spec:
+                source:
+                  path: deploy/other
+      # Without the Argo CD controller nothing removes the Application's
+      # resources finalizer, so the instance would never finish deleting
+      cleanup:
+        - script:
+            content: |
+              kubectl -n argocd delete externalapps.kro.run chainsaw-external --wait=false
+              for i in $(seq 30); do
+                kubectl -n argocd get applications.argoproj.io chainsaw-external >/dev/null 2>&1 || exit 0
+                kubectl -n argocd patch applications.argoproj.io chainsaw-external --type merge -p '{"metadata":{"finalizers":null}}' >/dev/null 2>&1
+                sleep 1
+              done
+              exit 1

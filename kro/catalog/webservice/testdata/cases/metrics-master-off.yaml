@@ -1,0 +1,16 @@
+apiVersion: kro.run/v1alpha1
+kind: Webservice
+metadata:
+  name: demo-nometrics
+  namespace: demo
+spec:
+  image:
+    repository: ghcr.io/example/demo
+    tag: v1.0.0
+  metrics:
+    enabled: false
+    podMonitor:
+      enabled: true
+    analysis:
+      enabled: true
+      query: vector(1)

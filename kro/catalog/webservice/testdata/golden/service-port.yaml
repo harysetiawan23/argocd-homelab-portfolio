@@ -1,0 +1,125 @@
+# id: service
+apiVersion: v1
+kind: Service
+metadata:
+  annotations: {}
+  labels:
+    app: svcport
+  name: svcport
+spec:
+  ports:
+  - name: http
+    nodePort: 32114
+    port: 80
+    protocol: TCP
+    targetPort: http
+  selector:
+    app: svcport
+  type: NodePort
+---
+# id: canaryService
+apiVersion: v1
+kind: Service
+metadata:
+  annotations: {}
+  labels:
+    app: svcport
+  name: svcport-canary
+spec:
+  ports:
+  - name: http
+    port: 80
+    protocol: TCP
+    targetPort: http
+  selector:
+    app: svcport
+  type: ClusterIP
+---
+# id: rolloutCanary
+apiVersion: argoproj.io/v1alpha1
+kind: Rollout
+metadata:
+  annotations: {}
+  labels:
+    app: svcport
+  name: svcport
+spec:
+  replicas: 1
+  revisionHistoryLimit: 3
+  selector:
+    matchLabels:
+      app: svcport
+  strategy:
+    canary:
+      canaryService: svcport-canary
+      maxSurge: 25%
+      maxUnavailable: 25%
+      stableService: svcport
+      steps:
+      - setWeight: 20
+      - pause:
+          duration: 10s
+  template:
+    metadata:
+      annotations: {}
+      labels:
+        app: svcport
+    spec:
+      containers:
+      - args: []
+        command: []
+        env: []
+        envFrom: []
+        image: ghcr.io/example/svcport:v1.0.0
+        imagePullPolicy: IfNotPresent
+        livenessProbe:
+          failureThreshold: 3
+          httpGet:
+            path: /healthz
+            port: http
+          initialDelaySeconds: 10
+          periodSeconds: 15
+          timeoutSeconds: 5
+        name: web
+        ports:
+        - containerPort: 3001
+          name: http
+          protocol: TCP
+        readinessProbe:
+          failureThreshold: 3
+          httpGet:
+            path: /healthz
+            port: http
+          initialDelaySeconds: 10
+          periodSeconds: 15
+          timeoutSeconds: 5
+        resources: {}
+        volumeMounts: []
+      imagePullSecrets: []
+      initContainers: []
+      volumes: []
+---
+# id: httproutes
+apiVersion: gateway.networking.k8s.io/v1
+kind: HTTPRoute
+metadata:
+  name: svcport-default
+spec:
+  hostnames: []
+  parentRefs:
+  - name: example-gateway-private
+    namespace: example-gateway-system
+    sectionName: http
+  rules:
+  - backendRefs:
+    - name: svcport
+      port: 80
+      weight: 100
+    - name: svcport-canary
+      port: 80
+      weight: 0
+---
+# instance status
+status:
+  canaryService: svcport-canary
+  stableService: svcport

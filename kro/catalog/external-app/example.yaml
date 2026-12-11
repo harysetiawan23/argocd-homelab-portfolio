@@ -1,0 +1,9 @@
+# Place at application/<name>/instance.yaml.
+apiVersion: kro.run/v1alpha1
+kind: ExternalApp
+metadata:
+  name: example-app
+  namespace: argocd
+spec:
+  repoURL: git@github.com:hary-devops/example-app.git
+  path: deploy/chart

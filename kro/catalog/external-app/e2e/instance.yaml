@@ -1,0 +1,7 @@
+apiVersion: kro.run/v1alpha1
+kind: ExternalApp
+metadata:
+  name: chainsaw-external
+spec:
+  repoURL: git@github.com:hary-devops/chainsaw-external.git
+  path: deploy/chart

@@ -1,0 +1,202 @@
+# id: service
+apiVersion: v1
+kind: Service
+metadata:
+  annotations:
+    argocd.argoproj.io/sync-options: Prune=false
+  labels:
+    app: claw
+  name: claw-api
+spec:
+  ports:
+  - name: http
+    port: 18789
+    protocol: TCP
+    targetPort: http
+  selector:
+    app: claw
+  type: ClusterIP
+---
+# id: canaryService
+apiVersion: v1
+kind: Service
+metadata:
+  annotations:
+    argocd.argoproj.io/sync-options: Prune=false
+  labels:
+    app: claw
+  name: claw-api-canary
+spec:
+  ports:
+  - name: http
+    port: 18789
+    protocol: TCP
+    targetPort: http
+  selector:
+    app: claw
+  type: ClusterIP
+---
+# id: persistentVolumeClaims
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  annotations:
+    argocd.argoproj.io/sync-options: Prune=false
+  labels:
+    app: claw
+  name: claw-api-state
+spec:
+  accessModes:
+  - ReadWriteOnce
+  resources:
+    requests:
+      storage: 10Gi
+  storageClassName: local-path
+---
+# id: persistentVolumeClaims
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  annotations: {}
+  labels:
+    app: claw
+  name: claw-api-cache
+spec:
+  accessModes:
+  - ReadWriteMany
+  resources:
+    requests:
+      storage: 1Gi
+---
+# id: rolloutCanary
+apiVersion: argoproj.io/v1alpha1
+kind: Rollout
+metadata:
+  annotations:
+    argocd.argoproj.io/sync-options: Prune=false
+  labels:
+    app: claw
+  name: claw-api
+spec:
+  replicas: 1
+  revisionHistoryLimit: 3
+  selector:
+    matchLabels:
+      app: claw
+  strategy:
+    canary:
+      canaryService: claw-api-canary
+      maxSurge: 25%
+      maxUnavailable: 25%
+      stableService: claw-api
+      steps:
+      - setWeight: 20
+      - pause:
+          duration: 10s
+  template:
+    metadata:
+      annotations:
+        prometheus.io/scrape: "false"
+      labels:
+        app: claw
+    spec:
+      containers:
+      - args: []
+        command:
+        - node
+        - dist/index.js
+        - gateway
+        env: []
+        envFrom: []
+        image: ghcr.io/example/claw:v1.0.0
+        imagePullPolicy: IfNotPresent
+        livenessProbe:
+          failureThreshold: 3
+          httpGet:
+            path: /healthz
+            port: http
+          initialDelaySeconds: 10
+          periodSeconds: 15
+          timeoutSeconds: 5
+        name: web
+        ports:
+        - containerPort: 18789
+          name: http
+          protocol: TCP
+        readinessProbe:
+          failureThreshold: 3
+          httpGet:
+            path: /readyz
+            port: http
+          initialDelaySeconds: 10
+          periodSeconds: 15
+          timeoutSeconds: 5
+        resources: {}
+        volumeMounts:
+        - mountPath: /state
+          name: state
+        - mountPath: /cache
+          name: cache
+          subPath: claw
+        - mountPath: /tmp
+          name: tmp
+      imagePullSecrets: []
+      initContainers:
+      - command:
+        - sh
+        - -c
+        - echo seeded
+        image: busybox:1.36
+        name: 1-seed-config
+        volumeMounts:
+        - mountPath: /state
+          name: state
+      - args:
+        - migrate
+        envFrom:
+        - secretRef:
+            name: claw-env
+        image: ghcr.io/example/claw-migrate:v1.0.0
+        imagePullPolicy: Always
+        name: 2-migrate
+      volumes:
+      - name: state
+        persistentVolumeClaim:
+          claimName: claw-api-state
+      - name: cache
+        persistentVolumeClaim:
+          claimName: claw-api-cache
+      - emptyDir: {}
+        name: tmp
+---
+# id: ingress
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  annotations:
+    cert-manager.io/cluster-issuer: example-ca
+  labels:
+    app: claw
+  name: claw-api
+spec:
+  ingressClassName: cilium
+  rules:
+  - host: claw.example.com
+    http:
+      paths:
+      - backend:
+          service:
+            name: claw-api
+            port:
+              name: http
+        path: /
+        pathType: Prefix
+  tls:
+  - hosts:
+    - claw.example.com
+    secretName: claw-tls
+---
+# instance status
+status:
+  canaryService: claw-api-canary
+  stableService: claw-api

@@ -1,0 +1,18 @@
+# Single port with a Service port that differs from the container port, as in
+# the Helm chart's service.port / service.nodePort.
+apiVersion: kro.run/v1alpha1
+kind: Webservice
+metadata:
+  name: svcport
+  namespace: svcport
+spec:
+  image:
+    repository: ghcr.io/example/svcport
+    tag: v1.0.0
+  port: 3001
+  service:
+    type: NodePort
+    port: 80
+    nodePort: 32114
+  routes:
+    - name: default

@@ -1,0 +1,99 @@
+apiVersion: argoproj.io/v1alpha1
+kind: Rollout
+metadata:
+  name: t-parity-api
+  annotations:
+    argocd.argoproj.io/sync-options: Prune=false
+spec:
+  template:
+    metadata:
+      annotations:
+        example.com/pod: "true"
+    spec:
+      initContainers:
+        - name: 1-first
+          image: busybox:1.37
+        - name: 2-second
+          image: busybox:1.37
+      containers:
+        - name: web
+          command: [nginx, -g, daemon off;]
+          # healthCheck.enabled: false leaves both probes out
+          (livenessProbe == null): true
+          (readinessProbe == null): true
+          volumeMounts:
+            - name: state
+              mountPath: /state
+      volumes:
+        - name: state
+          persistentVolumeClaim:
+            claimName: t-parity-api-state
+---
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: t-parity-api-state
+spec:
+  resources:
+    requests:
+      storage: 1Gi
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: t-parity-api
+spec:
+  type: NodePort
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: t-parity-api-canary
+spec:
+  type: ClusterIP
+---
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  name: t-parity-api
+spec:
+  rules:
+    - host: parity.example.com
+      http:
+        paths:
+          - path: /
+            backend:
+              service:
+                name: t-parity-api
+                port:
+                  name: http
+---
+apiVersion: gateway.networking.k8s.io/v1
+kind: HTTPRoute
+metadata:
+  name: t-parity-api-public
+spec:
+  hostnames: [parity.example.com, www.parity.example.com]
+  parentRefs:
+    - name: example-gateway-private
+      sectionName: http
+    - name: example-gateway-private
+      sectionName: https
+  rules:
+    - matches:
+        - path:
+            type: PathPrefix
+            value: /api
+      filters:
+        - type: RequestHeaderModifier
+          requestHeaderModifier:
+            set:
+              - name: X-Forwarded-Proto
+                value: https
+      backendRefs:
+        - name: t-parity-api
+          port: 80
+        - name: t-parity-api-canary
+          port: 80
+    - filters:
+        - type: RequestHeaderModifier

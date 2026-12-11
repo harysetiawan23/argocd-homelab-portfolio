@@ -1,0 +1,44 @@
+# Bumping spec.run creates a new Job; the previous run's Job is pruned by kro
+# because it is no longer part of the graph.
+apiVersion: chainsaw.kyverno.io/v1alpha1
+kind: Test
+metadata:
+  name: batch-job-rerun
+spec:
+  steps:
+    - name: first run completes
+      try:
+        - apply:
+            file: instance.yaml
+        - assert:
+            resource:
+              apiVersion: batch/v1
+              kind: Job
+              metadata:
+                name: t-batch-1
+              status:
+                succeeded: 1
+    - name: bumping run starts a new Job
+      try:
+        - patch:
+            resource:
+              apiVersion: kro.run/v1alpha1
+              kind: BatchJob
+              metadata:
+                name: t-batch
+              spec:
+                run: "2"
+        - assert:
+            resource:
+              apiVersion: batch/v1
+              kind: Job
+              metadata:
+                name: t-batch-2
+              status:
+                succeeded: 1
+        - error:
+            resource:
+              apiVersion: batch/v1
+              kind: Job
+              metadata:
+                name: t-batch-1

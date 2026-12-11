@@ -1,0 +1,11 @@
+apiVersion: chainsaw.kyverno.io/v1alpha1
+kind: Test
+metadata:
+  name: worker-command
+spec:
+  steps:
+    - try:
+        - apply:
+            file: instance.yaml
+        - assert:
+            file: assert.yaml

@@ -1,0 +1,8 @@
+apiVersion: kro.run/v1alpha1
+kind: Webservice
+metadata:
+  name: t-default
+spec:
+  image:
+    repository: nginx
+    tag: "1.27"

@@ -1,0 +1,111 @@
+apiVersion: kro.run/v1alpha1
+kind: AppPlatform
+metadata:
+  name: {{ include "base-app-platform.fullname" . }}
+  namespace: {{ .Release.Namespace }}
+  labels:
+    {{- include "base-app-platform.labels" . | nindent 4 }}
+spec:
+  image:
+    repository: {{ .Values.image.repository | quote }}
+    tag: {{ .Values.image.tag | quote }}
+    pullPolicy: {{ .Values.image.pullPolicy }}
+
+  replicas: {{ .Values.replicas }}
+  port: {{ .Values.port }}
+  environment: {{ .Values.environment | quote }}
+
+  {{- with .Values.resources }}
+  resources:
+    {{- toYaml . | nindent 4 }}
+  {{- end }}
+
+  {{- with .Values.command }}
+  command:
+    {{- toYaml . | nindent 4 }}
+  {{- end }}
+
+  {{- with .Values.env }}
+  env:
+    {{- toYaml . | nindent 4 }}
+  {{- end }}
+
+  {{- with .Values.initContainers }}
+  initContainers:
+    {{- toYaml . | nindent 4 }}
+  {{- end }}
+
+  {{- with .Values.imagePullSecrets }}
+  imagePullSecrets:
+    {{- toYaml . | nindent 4 }}
+  {{- end }}
+
+  {{- with .Values.strategy }}
+  strategy:
+    {{- toYaml . | nindent 4 }}
+  {{- end }}
+
+  # envFrom: user-supplied entries + auto-injected credential secret refs
+  # Secret naming: <app>-redis-credentials, <app>-queue-credentials, <app>-db-credentials
+  envFrom:
+    {{- include "base-app-platform.envFrom" . | nindent 4 }}
+
+  service:
+    enabled: {{ .Values.service.enabled }}
+
+  hostname: {{ .Values.hostname | quote }}
+  gatewayName: {{ .Values.gatewayName | quote }}
+  gatewayNamespace: {{ .Values.gatewayNamespace | quote }}
+
+  redis:
+    enabled: {{ .Values.redis.enabled }}
+    image: {{ .Values.redis.image | quote }}
+    {{- with .Values.redis.resources }}
+    resources:
+      {{- toYaml . | nindent 6 }}
+    {{- end }}
+
+  queue:
+    enabled: {{ .Values.queue.enabled }}
+    image: {{ .Values.queue.image | quote }}
+    hostPath: {{ .Values.queue.hostPath | quote }}
+    {{- with .Values.queue.resources }}
+    resources:
+      {{- toYaml . | nindent 6 }}
+    {{- end }}
+
+  database:
+    enabled: {{ .Values.database.enabled }}
+    instances: {{ .Values.database.instances }}
+    storage: {{ .Values.database.storage | quote }}
+    version: {{ .Values.database.version }}
+
+  scaling:
+    keda:
+      enabled: {{ .Values.scaling.keda.enabled }}
+      minReplicas: {{ .Values.scaling.keda.minReplicas }}
+      maxReplicas: {{ .Values.scaling.keda.maxReplicas }}
+      {{- with .Values.scaling.keda.triggers }}
+      triggers:
+        {{- toYaml . | nindent 8 }}
+      {{- else }}
+      triggers: []
+      {{- end }}
+    hpa:
+      enabled: {{ .Values.scaling.hpa.enabled }}
+      minReplicas: {{ .Values.scaling.hpa.minReplicas }}
+      maxReplicas: {{ .Values.scaling.hpa.maxReplicas }}
+      targetCPUUtilizationPercentage: {{ .Values.scaling.hpa.targetCPUUtilizationPercentage }}
+
+  {{- with .Values.secretAdmins }}
+  secretAdmins:
+    {{- toYaml . | nindent 4 }}
+  {{- end }}
+
+  pipeline:
+    enabled: {{ .Values.pipeline.enabled }}
+    imageRepo: {{ .Values.pipeline.imageRepo | quote }}
+    semverConstraint: {{ .Values.pipeline.semverConstraint | quote }}
+    strictSemvers: {{ .Values.pipeline.strictSemvers }}
+    autoPromoteToStaging: {{ .Values.pipeline.autoPromoteToStaging }}
+    autoPromoteToProd: {{ .Values.pipeline.autoPromoteToProd }}

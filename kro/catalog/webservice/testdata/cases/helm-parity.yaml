@@ -1,0 +1,70 @@
+# Fields ported from the base-webservice Helm chart, shaped like openclaw and
+# ranna-data-analytic: named init containers (rendered in key order, one
+# tracked by Image Updater), persistence, raw volumes, annotations, distinct
+# probe paths, ingress with TLS and fullnameOverride.
+apiVersion: kro.run/v1alpha1
+kind: Webservice
+metadata:
+  name: claw
+  namespace: claw
+spec:
+  fullnameOverride: claw-api
+  image:
+    repository: ghcr.io/example/claw
+    tag: v1.0.0
+  port: 18789
+  command: [node, dist/index.js, gateway]
+  podAnnotations:
+    prometheus.io/scrape: "false"
+  resourceAnnotations:
+    argocd.argoproj.io/sync-options: Prune=false
+  initContainers:
+    2-migrate:
+      image:
+        repository: ghcr.io/example/claw-migrate
+        tag: v1.0.0
+        pullPolicy: Always
+      args: [migrate]
+      envFrom:
+        - secretRef:
+            name: claw-env
+    1-seed-config:
+      image:
+        repository: busybox
+        tag: "1.36"
+      command: [sh, -c, "echo seeded"]
+      volumeMounts:
+        - name: state
+          mountPath: /state
+  persistence:
+    - name: state
+      mountPath: /state
+      size: 10Gi
+      storageClass: local-path
+      annotations:
+        argocd.argoproj.io/sync-options: Prune=false
+    - name: cache
+      mountPath: /cache
+      subPath: claw
+      accessModes: [ReadWriteMany]
+  volumes:
+    - name: tmp
+      emptyDir: {}
+  volumeMounts:
+    - name: tmp
+      mountPath: /tmp
+  healthCheck:
+    livenessPath: /healthz
+    readinessPath: /readyz
+  ingress:
+    enabled: true
+    className: cilium
+    annotations:
+      cert-manager.io/cluster-issuer: example-ca
+    hosts:
+      - host: claw.example.com
+        paths:
+          - path: /
+    tls:
+      - hosts: [claw.example.com]
+        secretName: claw-tls

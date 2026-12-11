@@ -1,0 +1,24 @@
+{{- range .Values.persistence }}
+---
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: {{ include "base-webservice.fullname" $ }}-{{ .name }}
+  labels:
+    {{- include "base-webservice.labels" $ | nindent 4 }}
+  {{- with .annotations }}
+  annotations:
+    {{- toYaml . | nindent 4 }}
+  {{- end }}
+spec:
+  accessModes:
+    {{- range (.accessModes | default (list "ReadWriteOnce")) }}
+    - {{ . }}
+    {{- end }}
+  resources:
+    requests:
+      storage: {{ .size | default "1Gi" }}
+  {{- with .storageClass }}
+  storageClassName: {{ . }}
+  {{- end }}
+{{- end }}

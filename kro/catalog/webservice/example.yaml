@@ -1,0 +1,25 @@
+# Place at application/webservice/<name>/instance.yaml.
+apiVersion: kro.run/v1alpha1
+kind: Webservice
+metadata:
+  name: example-api
+spec:
+  image:
+    repository: ghcr.io/hary-devops/example-api
+    tag: v1.0.0
+  port: 8080
+  imagePullSecrets:
+    - name: ghcr-login
+  resources:
+    requests:
+      cpu: 50m
+      memory: 64Mi
+    limits:
+      memory: 256Mi
+  routes:
+    - name: private
+      hostnames: [example-api.example.test]
+  hpa:
+    enabled: true
+    minReplicas: 1
+    maxReplicas: 3

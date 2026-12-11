@@ -1,0 +1,426 @@
+apiVersion: kro.run/v1alpha1
+kind: ResourceGraphDefinition
+metadata:
+  name: webservice-app
+spec:
+  # One WebserviceApp provisions a GitHub repository from the webservice
+  # template (Crossplane provider-upjet-github, legacy cluster-scoped APIs so
+  # the existing ProviderConfig works) and one ApplicationSet that deploys it.
+  #
+  # Every environment is the same Application template with the same values
+  # (1:1): charts/api from main, deploy/environments/common.json, then the
+  # optional deploy/environments/<profile>.json. An environment only adds its
+  # identity: name, image tag and hostname.
+  #
+  #   environment   profile     image                          hostname
+  #   pr-<n>        preview     <version>-snapshot.pr.<n>.<sha> pr-<n>.<app>.<baseDomain>
+  #   qa            qa          sha-<main head>                qa.<app>.<baseDomain>
+  #   production    production  digest in production.json      production.hostname
+  #
+  # The app name (metadata.name) is the repository name. Each environment
+  # is the Argo CD Application <app>-<environment>, deployed as the Helm
+  # release of the same name (the chart's app.kubernetes.io/instance label)
+  # into the namespace of the same name.
+  schema:
+    apiVersion: v1alpha1
+    kind: WebserviceApp
+    spec:
+      # Stable version in the repository's VERSION file. Preview image tags
+      # start with it, so bump it here when the repository bumps VERSION.
+      version: string | default="0.1.0"
+      # Hostnames: pr-<n>.<app>.<baseDomain> and qa.<app>.<baseDomain>
+      baseDomain: string | default="example.test"
+      # Listed in the initial common.json. Kyverno sync-ghcr-login clones
+      # ghcr-login into every app namespace, so keep the default unless
+      # another policy provides the Secret.
+      imagePullSecret: string | default="ghcr-login"
+
+      # ── GitHub repository (Crossplane) ────────────────────────────────
+      github:
+        owner: string | default="hary-devops"
+        description: string | default=""
+        private: boolean | default=true
+        templateOwner: string | default="hary-devops"
+        templateRepository: string | default="template-webservice"
+        # Archive instead of delete when the instance is deleted
+        archiveOnDestroy: boolean | default=true
+        providerConfig: string | default="default"
+        # Numeric GitHub user ids that approve the `production` environment.
+        # Required reviewers on private repositories need a paid GitHub plan.
+        productionReviewers: "[]integer | default=[]"
+        branchProtection:
+          enabled: boolean | default=true
+          requiredApprovingReviewCount: integer | default=0
+          # Status check names, e.g. [validate-and-build]
+          requiredStatusChecks: "[]string | default=[]"
+
+      # ── Argo CD ───────────────────────────────────────────────────────
+      argocd:
+        namespace: string | default="argocd"
+        # ssh (git@github.com:owner/name.git) or https; must match the
+        # repository credentials Argo CD already has
+        repoProtocol: string | default="ssh"
+        # Secret with key `token`, read access to pull requests and contents.
+        # Used by the pull request (previews) and SCM provider (QA) generators.
+        githubTokenSecret: string | default="github-preview-token"
+        requeueAfterSeconds: integer | default=60
+
+      # ── Routing (Gateway API) ─────────────────────────────────────────
+      # Initial httpRoute settings in common.json, shared by every
+      # environment. Written once; change them in the repository afterwards
+      # (production.json can override them for production only).
+      routing:
+        gatewayName: string | default="example-gateway-public"
+        gatewayNamespace: string | default="example-gateway-system"
+        httpsEnabled: boolean | default=false
+
+      previews:
+        label: string | default="preview"
+
+      # Generate production only after the first promotion PR has pinned an
+      # image digest; the chart rejects an empty digest.
+      production:
+        enabled: boolean | default=false
+        # "" = <app>.<baseDomain>
+        hostname: string | default=""
+
+    status:
+      repositoryURL: ${repository.?status.?atProvider.?htmlUrl.orValue("")}
+
+  resources:
+    # ── GitHub ──────────────────────────────────────────────────────────
+    - id: repository
+      readyWhen:
+        - ${repository.status.conditions.exists(c, c.type == "Ready" && c.status == "True")}
+      template:
+        apiVersion: repo.github.upbound.io/v1alpha1
+        kind: Repository
+        metadata:
+          # Also the external name: the repository name
+          name: ${schema.metadata.name}
+        spec:
+          providerConfigRef:
+            name: ${schema.spec.github.providerConfig}
+          forProvider:
+            name: ${schema.metadata.name}
+            description: ${schema.spec.github.description}
+            visibility: '${schema.spec.github.private ? "private" : "public"}'
+            template:
+              - owner: ${schema.spec.github.templateOwner}
+                repository: ${schema.spec.github.templateRepository}
+                includeAllBranches: false
+            hasIssues: true
+            deleteBranchOnMerge: true
+            archiveOnDestroy: ${schema.spec.github.archiveOnDestroy}
+
+    # Authoritative: removes labels not listed here (GitHub's defaults too)
+    - id: labels
+      template:
+        apiVersion: repo.github.upbound.io/v1alpha1
+        kind: IssueLabels
+        metadata:
+          name: ${repository.metadata.name}
+        spec:
+          # Labels go with the repository. Deleting them would 404 once
+          # they are gone and keep the instance in DELETING.
+          deletionPolicy: Orphan
+          providerConfigRef:
+            name: ${schema.spec.github.providerConfig}
+          forProvider:
+            repository: ${repository.metadata.name}
+            label:
+              - name: ${schema.spec.previews.label}
+                color: 0e8a16
+                description: Deploy this pull request to pr-<number>.${schema.metadata.name}.${schema.spec.baseDomain}
+
+    # Gate for the Operate production rollout workflow
+    - id: productionEnvironment
+      template:
+        apiVersion: repo.github.upbound.io/v1alpha1
+        kind: Environment
+        metadata:
+          name: ${repository.metadata.name}-production
+        spec:
+          providerConfigRef:
+            name: ${schema.spec.github.providerConfig}
+          forProvider:
+            repository: ${repository.metadata.name}
+            environment: production
+            preventSelfReview: false
+            reviewers: '${size(schema.spec.github.productionReviewers) > 0 ? [{"users": schema.spec.github.productionReviewers}] : []}'
+
+    # Written once with this app's names. Update is left out of
+    # managementPolicies so later edits in the repository are not reverted.
+    #
+    # common.json: the configuration every environment deploys with.
+    - id: commonValuesFile
+      template:
+        apiVersion: repo.github.upbound.io/v1alpha1
+        kind: RepositoryFile
+        metadata:
+          name: ${repository.metadata.name}-common-values
+        spec:
+          managementPolicies: [Observe, Create, LateInitialize]
+          providerConfigRef:
+            name: ${schema.spec.github.providerConfig}
+          forProvider:
+            repository: ${repository.metadata.name}
+            branch: main
+            file: deploy/environments/common.json
+            overwriteOnCreate: true
+            commitMessage: "chore: add shared values for ${schema.metadata.name}"
+            content: |
+              {
+                "imagePullSecrets": [{"name": "${schema.spec.imagePullSecret}"}],
+                "httpRoute": {
+                  "enabled": true,
+                  "gatewayName": "${schema.spec.routing.gatewayName}",
+                  "gatewayNamespace": "${schema.spec.routing.gatewayNamespace}",
+                  "httpsEnabled": ${string(schema.spec.routing.httpsEnabled)}
+                }
+              }
+
+    # The template's CI checks the preview tag prefix in previews.yaml against
+    # VERSION; scripts/production_rollout.py reads the release name and
+    # namespace from production.yaml. Argo CD does not apply either file.
+    - id: previewsFile
+      template:
+        apiVersion: repo.github.upbound.io/v1alpha1
+        kind: RepositoryFile
+        metadata:
+          name: ${repository.metadata.name}-previews
+        spec:
+          managementPolicies: [Observe, Create, LateInitialize]
+          providerConfigRef:
+            name: ${schema.spec.github.providerConfig}
+          forProvider:
+            repository: ${repository.metadata.name}
+            branch: main
+            file: deploy/argocd/previews.yaml
+            overwriteOnCreate: true
+            commitMessage: "chore: configure previews for ${schema.metadata.name}"
+            content: |
+              # Reference only. Argo CD runs the ApplicationSet ${schema.metadata.name}
+              # created by the webservice-app RGD. CI requires this preview image tag
+              # prefix to equal VERSION; bump spec.version in the instance with it.
+              apiVersion: argoproj.io/v1alpha1
+              kind: ApplicationSet
+              metadata:
+                name: ${schema.metadata.name}
+              spec:
+                template:
+                  spec:
+                    source:
+                      helm:
+                        parameters:
+                          - name: image.tag
+                            value: '${schema.spec.version}-snapshot.pr.{{.number}}.{{.head_short_sha}}'
+                            forceString: true
+
+    - id: productionFile
+      template:
+        apiVersion: repo.github.upbound.io/v1alpha1
+        kind: RepositoryFile
+        metadata:
+          name: ${repository.metadata.name}-production
+        spec:
+          managementPolicies: [Observe, Create, LateInitialize]
+          providerConfigRef:
+            name: ${schema.spec.github.providerConfig}
+          forProvider:
+            repository: ${repository.metadata.name}
+            branch: main
+            file: deploy/argocd/production.yaml
+            overwriteOnCreate: true
+            commitMessage: "chore: configure production for ${schema.metadata.name}"
+            content: |
+              # Reference only. Argo CD runs the Application ${schema.metadata.name}-production
+              # generated by the webservice-app RGD; scripts/production_rollout.py reads
+              # releaseName and destination.namespace from this file.
+              apiVersion: argoproj.io/v1alpha1
+              kind: Application
+              metadata:
+                name: ${schema.metadata.name}-production
+              spec:
+                source:
+                  path: charts/api
+                  helm:
+                    releaseName: ${schema.metadata.name}-production
+                    valueFiles:
+                      - ../../deploy/environments/common.json
+                      - ../../deploy/environments/production.json
+                destination:
+                  namespace: ${schema.metadata.name}-production
+
+    - id: branchProtection
+      includeWhen:
+        - ${schema.spec.github.branchProtection.enabled}
+      template:
+        apiVersion: repo.github.upbound.io/v1alpha1
+        kind: BranchProtection
+        metadata:
+          name: ${repository.metadata.name}-main
+          annotations:
+            # Orders protection after the direct commits to main above
+            webservice-app.kro.run/after: ${commonValuesFile.metadata.name},${previewsFile.metadata.name},${productionFile.metadata.name}
+        spec:
+          providerConfigRef:
+            name: ${schema.spec.github.providerConfig}
+          forProvider:
+            repositoryIdRef:
+              name: ${repository.metadata.name}
+            pattern: main
+            enforceAdmins: false
+            allowsDeletions: false
+            allowsForcePushes: false
+            requiredPullRequestReviews:
+              - requiredApprovingReviewCount: ${schema.spec.github.branchProtection.requiredApprovingReviewCount}
+            requiredStatusChecks: '${size(schema.spec.github.branchProtection.requiredStatusChecks) > 0 ? [{"strict": false, "contexts": schema.spec.github.branchProtection.requiredStatusChecks}] : []}'
+
+    # ── Argo CD ─────────────────────────────────────────────────────────
+    - id: project
+      template:
+        apiVersion: argoproj.io/v1alpha1
+        kind: AppProject
+        metadata:
+          name: ${schema.metadata.name}
+          namespace: ${schema.spec.argocd.namespace}
+        spec:
+          sourceRepos:
+            - '${schema.spec.argocd.repoProtocol == "https" ? "https://github.com/" + schema.spec.github.owner + "/" + repository.metadata.name + ".git" : "git@github.com:" + schema.spec.github.owner + "/" + repository.metadata.name + ".git"}'
+          destinations:
+            - server: https://kubernetes.default.svc
+              namespace: ${schema.metadata.name}-pr-*
+            - server: https://kubernetes.default.svc
+              namespace: ${schema.metadata.name}-qa
+            - server: https://kubernetes.default.svc
+              namespace: ${schema.metadata.name}-production
+          clusterResourceWhitelist:
+            - group: ""
+              kind: Namespace
+          namespaceResourceWhitelist:
+            - group: apps
+              kind: Deployment
+            - group: argoproj.io
+              kind: Rollout
+            - group: ""
+              kind: Service
+            - group: gateway.networking.k8s.io
+              kind: HTTPRoute
+
+    # One Application template for every environment. Each generator only
+    # sets values.{env, profile, tag, hostname}; the chart, its values files
+    # and the sync settings are shared. The chart and values always come from
+    # main, so a pull request cannot change cluster manifests, only its image.
+    - id: deployments
+      template:
+        apiVersion: argoproj.io/v1alpha1
+        kind: ApplicationSet
+        metadata:
+          name: ${schema.metadata.name}
+          namespace: ${schema.spec.argocd.namespace}
+        spec:
+          goTemplate: true
+          goTemplateOptions: [missingkey=error]
+          ignoreApplicationDifferences:
+            - jsonPointers:
+                - /spec/syncPolicy/automated
+          generators:
+            # Pull requests with the preview label
+            - pullRequest:
+                github:
+                  owner: ${schema.spec.github.owner}
+                  repo: ${repository.metadata.name}
+                  labels:
+                    - ${schema.spec.previews.label}
+                  tokenRef:
+                    secretName: ${schema.spec.argocd.githubTokenSecret}
+                    key: token
+                requeueAfterSeconds: ${schema.spec.argocd.requeueAfterSeconds}
+                values:
+                  env: pr-{{.number}}
+                  profile: preview
+                  tag: ${schema.spec.version}-snapshot.pr.{{.number}}.{{.head_short_sha}}
+                  hostname: pr-{{.number}}.${schema.metadata.name}.${schema.spec.baseDomain}
+            # The head of main; CI tags every main build sha-<commit>. Until
+            # CI has pushed the image the pod waits in ImagePullBackOff.
+            - scmProvider:
+                github:
+                  organization: ${schema.spec.github.owner}
+                  allBranches: false
+                  tokenRef:
+                    secretName: ${schema.spec.argocd.githubTokenSecret}
+                    key: token
+                filters:
+                  - repositoryMatch: ^${repository.metadata.name}$
+                    branchMatch: ^main$
+                requeueAfterSeconds: ${schema.spec.argocd.requeueAfterSeconds}
+                values:
+                  env: qa
+                  profile: qa
+                  tag: sha-{{.sha}}
+                  hostname: qa.${schema.metadata.name}.${schema.spec.baseDomain}
+            # The digest pinned in production.json by the promotion PR
+            - list:
+                elements: '${schema.spec.production.enabled ? [{"values": {"env": "production", "profile": "production", "tag": "", "hostname": (schema.spec.production.hostname != "" ? schema.spec.production.hostname : schema.metadata.name + "." + schema.spec.baseDomain)}}] : []}'
+          template:
+            metadata:
+              name: ${schema.metadata.name}-{{.values.env}}
+              annotations:
+                webservice-app.kro.run/hostname: "{{.values.hostname}}"
+            spec:
+              project: ${project.metadata.name}
+              source:
+                repoURL: '${schema.spec.argocd.repoProtocol == "https" ? "https://github.com/" + schema.spec.github.owner + "/" + repository.metadata.name + ".git" : "git@github.com:" + schema.spec.github.owner + "/" + repository.metadata.name + ".git"}'
+                targetRevision: main
+                path: charts/api
+                helm:
+                  releaseName: ${schema.metadata.name}-{{.values.env}}
+                  valueFiles:
+                    - ../../deploy/environments/common.json
+                    - ../../deploy/environments/{{.values.profile}}.json
+                  ignoreMissingValueFiles: true
+                  parameters:
+                    - name: environment
+                      value: "{{.values.profile}}"
+                    - name: image.repository
+                      value: ghcr.io/${(schema.spec.github.owner).lowerAscii()}/${schema.metadata.name}
+                    - name: image.tag
+                      value: "{{.values.tag}}"
+                      forceString: true
+                    - name: httpRoute.hostnames[0]
+                      value: "{{.values.hostname}}"
+              destination:
+                server: https://kubernetes.default.svc
+                namespace: ${schema.metadata.name}-{{.values.env}}
+              # Rollouts owns the ReplicaSet hash on active/beta Services.
+              ignoreDifferences:
+                - group: ""
+                  kind: Service
+                  jsonPointers: [/spec/selector/rollouts-pod-template-hash]
+              syncPolicy:
+                automated:
+                  prune: true
+                  # Keep selfHeal off so Argo Rollouts rollbacks are not overwritten by ArgoCD.
+                  selfHeal: false
+                syncOptions:
+                  [CreateNamespace=true, RespectIgnoreDifferences=true]
+                managedNamespaceMetadata:
+                  labels:
+                    # kubernetes/kyverno/templates/sync-ghcr-login.yaml
+                    ghcr-pull-secret: "true"
+          # The only per-environment difference in how Argo CD manages them:
+          # previews and QA are deleted with their resources; production has
+          # no finalizer and no pruning, so removing it leaves it running.
+          templatePatch: |
+            {{- if eq .values.profile "production" }}
+            spec:
+              syncPolicy:
+                automated:
+                  prune: false
+                  selfHeal: false
+            {{- else }}
+            metadata:
+              finalizers:
+                - resources-finalizer.argocd.argoproj.io
+            {{- end }}

@@ -1,0 +1,558 @@
+apiVersion: kro.run/v1alpha1
+kind: ResourceGraphDefinition
+metadata:
+  name: webservice
+spec:
+  schema:
+    apiVersion: v1alpha1
+    kind: Webservice
+    spec:
+      # ── Core app ──────────────────────────────────────────────────────
+      image:
+        repository: string
+        tag: string
+        pullPolicy: string | default="IfNotPresent"
+      # Object name for every resource instead of metadata.name (the app
+      # selector label keeps metadata.name, since selectors are immutable)
+      fullnameOverride: string | default=""
+      replicas: integer | default=1
+      port: integer | default=80
+      # Extra ports; when non-empty replaces `port`. Each entry:
+      # {name, containerPort, servicePort?, nodePort?, protocol?}
+      ports: "[]object | default=[]"
+      resources: object | default={}
+      command: "[]string | default=[]"
+      args: "[]string | default=[]"
+      env: "[]object | default=[]"
+      envFrom: "[]object | default=[]"
+      imagePullSecrets: "[]object | default=[]"
+      podAnnotations: "map[string]string | default={}"
+      # Annotations on the Rollout and Services themselves (not the pod template)
+      resourceAnnotations: "map[string]string | default={}"
+      # Named map, run in alphabetical key order. Each entry needs
+      # image.repository and image.tag; optional: image.pullPolicy, command,
+      # args, env, envFrom, volumeMounts, resources, securityContext.
+      initContainers: "map[string]object | default={}"
+      # Each entry creates a PVC <name>-<entry.name>, a volume and a mount:
+      # {name, mountPath, size?, storageClass?, accessModes?, subPath?, annotations?}
+      persistence: "[]object | default=[]"
+      volumes: "[]object | default=[]"
+      volumeMounts: "[]object | default=[]"
+      healthCheck:
+        enabled: boolean | default=true
+        path: string | default="/healthz"
+        # Override `path` for one probe
+        livenessPath: string | default=""
+        readinessPath: string | default=""
+        initialDelaySeconds: integer | default=10
+        periodSeconds: integer | default=15
+        timeoutSeconds: integer | default=5
+        failureThreshold: integer | default=3
+
+      # ── Service ───────────────────────────────────────────────────────
+      service:
+        # ClusterIP | NodePort | LoadBalancer (the canary Service is always ClusterIP)
+        type: string | default="ClusterIP"
+        # 0 = same as `port`
+        port: integer | default=0
+        # NodePort only; 0 = assigned by the cluster
+        nodePort: integer | default=0
+
+      # ── Release: rollout control ──────────────────────────────────────
+      rollout:
+        # canary | blueGreen
+        strategy: string | default="canary"
+        # canary only: Argo Rollouts steps, e.g. [{setWeight: 20}, {pause: {duration: 10s}}]
+        steps: '[]object | default=[{"setWeight":20},{"pause":{"duration":"10s"}}]'
+        maxSurge: string | default="25%"
+        maxUnavailable: string | default="25%"
+        # blueGreen only
+        autoPromotionEnabled: boolean | default=true
+        scaleDownDelaySeconds: integer | default=30
+        revisionHistoryLimit: integer | default=3
+
+      # ── Release: traffic routing (Gateway API) ────────────────────────
+      # One HTTPRoute <name>-<entry.name> per entry, e.g. one on
+      # example-gateway-private and one on example-gateway-public. Entry fields:
+      #   name             required, unique within the list
+      #   hostnames        []string
+      #   gateway          default example-gateway-private
+      #   gatewayNamespace default example-gateway-system
+      #   sectionNames     listeners, default [http]
+      #   forwardedProto   "https" adds an X-Forwarded-Proto filter; default ""
+      #   rules            [{matches?, backendPort?}]; default one catch-all
+      #                    rule. backendPort defaults to the first Service port.
+      # Each rule sends traffic to the stable (weight 100) and canary
+      # (weight 0) Services.
+      routes: "[]object | default=[]"
+
+      # ── Ingress (networking.k8s.io) ───────────────────────────────────
+      ingress:
+        enabled: boolean | default=false
+        className: string | default=""
+        annotations: "map[string]string | default={}"
+        # [{host, paths: [{path?, pathType?, portName?}]}]; portName defaults to the first port
+        hosts: "[]object | default=[]"
+        tls: "[]object | default=[]"
+
+      # ── Release: rollout metrics ──────────────────────────────────────
+      metrics:
+        enabled: boolean | default=true
+        # Prometheus Operator PodMonitor scraping the app itself
+        podMonitor:
+          enabled: boolean | default=false
+          portName: string | default="metrics"
+          path: string | default="/metrics"
+          interval: string | default="30s"
+        # Gate canary steps on success rate; aborts the rollout on failure
+        analysis:
+          enabled: boolean | default=false
+          prometheusAddress: string | default="http://prometheus.monitoring.svc:9090"
+          query: string | default=""
+          successCondition: string | default="result[0] >= 0.95"
+          interval: string | default="30s"
+          count: integer | default=5
+        # Cluster-wide Prometheus ClusterAnalysisTemplates (rollout-pod-health, rollout-envoy-http)
+        clusterAnalysis:
+          enabled: boolean | default=false
+          startingStep: integer | default=1
+          podHealth: boolean | default=true
+          envoyHttp: boolean | default=false
+
+      # ── Scaling / availability ────────────────────────────────────────
+      pdb:
+        enabled: boolean | default=false
+        minAvailable: integer | default=1
+      hpa:
+        enabled: boolean | default=false
+        minReplicas: integer | default=1
+        maxReplicas: integer | default=5
+        targetCPUUtilization: integer | default=80
+
+      # ── ConfigMap ─────────────────────────────────────────────────────
+      configMap:
+        enabled: boolean | default=false
+        data: object | default={}
+
+    status:
+      stableService: ${service.metadata.name}
+      canaryService: ${canaryService.metadata.name}
+
+  resources:
+    # ── Services ───────────────────────────────────────────────────────
+    # stable: receives production traffic; canary: preview / canary pods
+    - id: service
+      template:
+        apiVersion: v1
+        kind: Service
+        metadata:
+          name: '${schema.spec.fullnameOverride == "" ? schema.metadata.name : schema.spec.fullnameOverride}'
+          labels:
+            app: ${schema.metadata.name}
+          annotations: ${schema.spec.resourceAnnotations}
+        spec:
+          type: ${schema.spec.service.type}
+          selector:
+            app: ${schema.metadata.name}
+          ports: >-
+            ${schema.spec.ports.size() == 0
+              ? [{
+                  "name": "http",
+                  "port": schema.spec.service.port != 0 ? schema.spec.service.port : schema.spec.port,
+                  "targetPort": "http",
+                  "protocol": "TCP",
+                  ?"nodePort": schema.spec.service.type == "NodePort" && schema.spec.service.nodePort != 0
+                    ? optional.of(schema.spec.service.nodePort) : optional.none()
+                }]
+              : schema.spec.ports.map(p, {
+                  "name": p.name,
+                  "port": p.?servicePort.orValue(p.containerPort),
+                  "targetPort": p.name,
+                  "protocol": p.?protocol.orValue("TCP"),
+                  ?"nodePort": schema.spec.service.type == "NodePort" ? p.?nodePort : optional.none()
+                })}
+
+    - id: canaryService
+      template:
+        apiVersion: v1
+        kind: Service
+        metadata:
+          name: '${(schema.spec.fullnameOverride == "" ? schema.metadata.name : schema.spec.fullnameOverride) + "-canary"}'
+          labels:
+            app: ${schema.metadata.name}
+          annotations: ${schema.spec.resourceAnnotations}
+        spec:
+          type: ClusterIP
+          selector:
+            app: ${schema.metadata.name}
+          ports: >-
+            ${schema.spec.ports.size() == 0
+              ? [{
+                  "name": "http",
+                  "port": schema.spec.service.port != 0 ? schema.spec.service.port : schema.spec.port,
+                  "targetPort": "http",
+                  "protocol": "TCP"
+                }]
+              : schema.spec.ports.map(p, {
+                  "name": p.name,
+                  "port": p.?servicePort.orValue(p.containerPort),
+                  "targetPort": p.name,
+                  "protocol": p.?protocol.orValue("TCP")
+                })}
+
+    # ── PersistentVolumeClaims: one per persistence entry ──────────────
+    - id: persistentVolumeClaims
+      forEach:
+        - volume: ${schema.spec.persistence}
+      template:
+        apiVersion: v1
+        kind: PersistentVolumeClaim
+        metadata:
+          name: '${(schema.spec.fullnameOverride == "" ? schema.metadata.name : schema.spec.fullnameOverride) + "-" + volume.name}'
+          labels:
+            app: ${schema.metadata.name}
+          annotations: ${volume.?annotations.orValue({})}
+        spec: >-
+          ${{
+            "accessModes": volume.?accessModes.orValue(["ReadWriteOnce"]),
+            "resources": {"requests": {"storage": volume.?size.orValue("1Gi")}},
+            ?"storageClassName": volume.?storageClass
+          }}
+
+    # ── Rollout: canary ────────────────────────────────────────────────
+    # The pod template is identical in both Rollouts; keep them in sync.
+    - id: rolloutCanary
+      includeWhen:
+        - ${schema.spec.rollout.strategy == "canary"}
+      template:
+        apiVersion: argoproj.io/v1alpha1
+        kind: Rollout
+        metadata:
+          name: '${schema.spec.fullnameOverride == "" ? schema.metadata.name : schema.spec.fullnameOverride}'
+          labels:
+            app: ${schema.metadata.name}
+          annotations: ${schema.spec.resourceAnnotations}
+        spec:
+          replicas: ${schema.spec.replicas}
+          revisionHistoryLimit: ${schema.spec.rollout.revisionHistoryLimit}
+          selector:
+            matchLabels:
+              app: ${schema.metadata.name}
+          template:
+            metadata:
+              labels:
+                app: ${schema.metadata.name}
+              annotations: ${schema.spec.podAnnotations}
+            spec:
+              imagePullSecrets: ${schema.spec.imagePullSecrets}
+              initContainers: >-
+                ${schema.spec.initContainers.map(k, k).sort().map(k, {
+                  "name": k,
+                  "image": schema.spec.initContainers[k].image.repository + ":" + schema.spec.initContainers[k].image.tag,
+                  ?"imagePullPolicy": schema.spec.initContainers[k].image.?pullPolicy,
+                  ?"command": schema.spec.initContainers[k].?command,
+                  ?"args": schema.spec.initContainers[k].?args,
+                  ?"env": schema.spec.initContainers[k].?env,
+                  ?"envFrom": schema.spec.initContainers[k].?envFrom,
+                  ?"volumeMounts": schema.spec.initContainers[k].?volumeMounts,
+                  ?"resources": schema.spec.initContainers[k].?resources,
+                  ?"securityContext": schema.spec.initContainers[k].?securityContext
+                })}
+              # One expression so the probes can be omitted when healthCheck.enabled is false
+              containers:
+                - >-
+                  ${{
+                    "name": "web",
+                    "image": schema.spec.image.repository + ":" + schema.spec.image.tag,
+                    "imagePullPolicy": schema.spec.image.pullPolicy,
+                    "command": schema.spec.command,
+                    "args": schema.spec.args,
+                    "ports": schema.spec.ports.size() == 0
+                      ? [{"name": "http", "containerPort": schema.spec.port, "protocol": "TCP"}]
+                      : schema.spec.ports.map(p, {"name": p.name, "containerPort": p.containerPort, "protocol": p.?protocol.orValue("TCP")}),
+                    "resources": schema.spec.resources,
+                    "env": schema.spec.env,
+                    "envFrom": schema.spec.envFrom,
+                    "volumeMounts": dyn(schema.spec.persistence.map(v, {"name": v.name, "mountPath": v.mountPath, ?"subPath": v.?subPath})) + dyn(schema.spec.volumeMounts),
+                    ?"livenessProbe": schema.spec.healthCheck.enabled ? optional.of({
+                      "httpGet": {
+                        "path": schema.spec.healthCheck.livenessPath != "" ? schema.spec.healthCheck.livenessPath : schema.spec.healthCheck.path,
+                        "port": schema.spec.ports.size() == 0 ? "http" : schema.spec.ports[0].name
+                      },
+                      "initialDelaySeconds": schema.spec.healthCheck.initialDelaySeconds,
+                      "periodSeconds": schema.spec.healthCheck.periodSeconds,
+                      "timeoutSeconds": schema.spec.healthCheck.timeoutSeconds,
+                      "failureThreshold": schema.spec.healthCheck.failureThreshold
+                    }) : optional.none(),
+                    ?"readinessProbe": schema.spec.healthCheck.enabled ? optional.of({
+                      "httpGet": {
+                        "path": schema.spec.healthCheck.readinessPath != "" ? schema.spec.healthCheck.readinessPath : schema.spec.healthCheck.path,
+                        "port": schema.spec.ports.size() == 0 ? "http" : schema.spec.ports[0].name
+                      },
+                      "initialDelaySeconds": schema.spec.healthCheck.initialDelaySeconds,
+                      "periodSeconds": schema.spec.healthCheck.periodSeconds,
+                      "timeoutSeconds": schema.spec.healthCheck.timeoutSeconds,
+                      "failureThreshold": schema.spec.healthCheck.failureThreshold
+                    }) : optional.none()
+                  }}
+              volumes: >-
+                ${dyn(schema.spec.persistence.map(v, {
+                  "name": v.name,
+                  "persistentVolumeClaim": {"claimName": (schema.spec.fullnameOverride == "" ? schema.metadata.name : schema.spec.fullnameOverride) + "-" + v.name}
+                })) + dyn(schema.spec.volumes)}
+          strategy:
+            canary: >-
+              ${{
+                "stableService": service.metadata.name,
+                "canaryService": canaryService.metadata.name,
+                "maxSurge": schema.spec.rollout.maxSurge,
+                "maxUnavailable": schema.spec.rollout.maxUnavailable,
+                "steps": schema.spec.rollout.steps,
+                ?"analysis": (schema.spec.metrics.enabled && schema.spec.metrics.clusterAnalysis.enabled && (schema.spec.metrics.clusterAnalysis.podHealth || schema.spec.metrics.clusterAnalysis.envoyHttp)) ? optional.of({
+                  "startingStep": schema.spec.metrics.clusterAnalysis.startingStep,
+                  "templates": (schema.spec.metrics.clusterAnalysis.podHealth ? [{"templateName": "rollout-pod-health", "clusterScope": true}] : []) + (schema.spec.metrics.clusterAnalysis.envoyHttp ? [{"templateName": "rollout-envoy-http", "clusterScope": true}] : []),
+                  "args": [
+                    {"name": "namespace", "value": schema.metadata.namespace},
+                    {"name": "rollout-name", "value": schema.spec.fullnameOverride == "" ? schema.metadata.name : schema.spec.fullnameOverride}
+                  ]
+                }) : optional.none()
+              }}
+
+    # ── Rollout: blueGreen ─────────────────────────────────────────────
+    - id: rolloutBlueGreen
+      includeWhen:
+        - ${schema.spec.rollout.strategy == "blueGreen"}
+      template:
+        apiVersion: argoproj.io/v1alpha1
+        kind: Rollout
+        metadata:
+          name: '${schema.spec.fullnameOverride == "" ? schema.metadata.name : schema.spec.fullnameOverride}'
+          labels:
+            app: ${schema.metadata.name}
+          annotations: ${schema.spec.resourceAnnotations}
+        spec:
+          replicas: ${schema.spec.replicas}
+          revisionHistoryLimit: ${schema.spec.rollout.revisionHistoryLimit}
+          selector:
+            matchLabels:
+              app: ${schema.metadata.name}
+          template:
+            metadata:
+              labels:
+                app: ${schema.metadata.name}
+              annotations: ${schema.spec.podAnnotations}
+            spec:
+              imagePullSecrets: ${schema.spec.imagePullSecrets}
+              initContainers: >-
+                ${schema.spec.initContainers.map(k, k).sort().map(k, {
+                  "name": k,
+                  "image": schema.spec.initContainers[k].image.repository + ":" + schema.spec.initContainers[k].image.tag,
+                  ?"imagePullPolicy": schema.spec.initContainers[k].image.?pullPolicy,
+                  ?"command": schema.spec.initContainers[k].?command,
+                  ?"args": schema.spec.initContainers[k].?args,
+                  ?"env": schema.spec.initContainers[k].?env,
+                  ?"envFrom": schema.spec.initContainers[k].?envFrom,
+                  ?"volumeMounts": schema.spec.initContainers[k].?volumeMounts,
+                  ?"resources": schema.spec.initContainers[k].?resources,
+                  ?"securityContext": schema.spec.initContainers[k].?securityContext
+                })}
+              # One expression so the probes can be omitted when healthCheck.enabled is false
+              containers:
+                - >-
+                  ${{
+                    "name": "web",
+                    "image": schema.spec.image.repository + ":" + schema.spec.image.tag,
+                    "imagePullPolicy": schema.spec.image.pullPolicy,
+                    "command": schema.spec.command,
+                    "args": schema.spec.args,
+                    "ports": schema.spec.ports.size() == 0
+                      ? [{"name": "http", "containerPort": schema.spec.port, "protocol": "TCP"}]
+                      : schema.spec.ports.map(p, {"name": p.name, "containerPort": p.containerPort, "protocol": p.?protocol.orValue("TCP")}),
+                    "resources": schema.spec.resources,
+                    "env": schema.spec.env,
+                    "envFrom": schema.spec.envFrom,
+                    "volumeMounts": dyn(schema.spec.persistence.map(v, {"name": v.name, "mountPath": v.mountPath, ?"subPath": v.?subPath})) + dyn(schema.spec.volumeMounts),
+                    ?"livenessProbe": schema.spec.healthCheck.enabled ? optional.of({
+                      "httpGet": {
+                        "path": schema.spec.healthCheck.livenessPath != "" ? schema.spec.healthCheck.livenessPath : schema.spec.healthCheck.path,
+                        "port": schema.spec.ports.size() == 0 ? "http" : schema.spec.ports[0].name
+                      },
+                      "initialDelaySeconds": schema.spec.healthCheck.initialDelaySeconds,
+                      "periodSeconds": schema.spec.healthCheck.periodSeconds,
+                      "timeoutSeconds": schema.spec.healthCheck.timeoutSeconds,
+                      "failureThreshold": schema.spec.healthCheck.failureThreshold
+                    }) : optional.none(),
+                    ?"readinessProbe": schema.spec.healthCheck.enabled ? optional.of({
+                      "httpGet": {
+                        "path": schema.spec.healthCheck.readinessPath != "" ? schema.spec.healthCheck.readinessPath : schema.spec.healthCheck.path,
+                        "port": schema.spec.ports.size() == 0 ? "http" : schema.spec.ports[0].name
+                      },
+                      "initialDelaySeconds": schema.spec.healthCheck.initialDelaySeconds,
+                      "periodSeconds": schema.spec.healthCheck.periodSeconds,
+                      "timeoutSeconds": schema.spec.healthCheck.timeoutSeconds,
+                      "failureThreshold": schema.spec.healthCheck.failureThreshold
+                    }) : optional.none()
+                  }}
+              volumes: >-
+                ${dyn(schema.spec.persistence.map(v, {
+                  "name": v.name,
+                  "persistentVolumeClaim": {"claimName": (schema.spec.fullnameOverride == "" ? schema.metadata.name : schema.spec.fullnameOverride) + "-" + v.name}
+                })) + dyn(schema.spec.volumes)}
+          strategy:
+            blueGreen:
+              activeService: ${service.metadata.name}
+              previewService: ${canaryService.metadata.name}
+              autoPromotionEnabled: ${schema.spec.rollout.autoPromotionEnabled}
+              scaleDownDelaySeconds: ${schema.spec.rollout.scaleDownDelaySeconds}
+
+    # ── HTTPRoutes (stable + canary backends), one per routes entry ────
+    - id: httproutes
+      forEach:
+        - route: ${schema.spec.routes}
+      template:
+        apiVersion: gateway.networking.k8s.io/v1
+        kind: HTTPRoute
+        metadata:
+          name: ${service.metadata.name + "-" + route.name}
+        spec:
+          parentRefs: >-
+            ${route.?sectionNames.orValue(["http"]).map(section, dyn({
+              "name": route.?gateway.orValue("example-gateway-private"),
+              "namespace": route.?gatewayNamespace.orValue("example-gateway-system"),
+              "sectionName": section
+            }))}
+          hostnames: ${route.?hostnames.orValue([])}
+          rules: >-
+            ${(route.?rules.orValue([]).size() == 0 ? dyn([{}]) : dyn(route.rules)).map(rule, {
+              ?"matches": rule.?matches,
+              ?"filters": route.?forwardedProto.orValue("") != "" ? optional.of([{
+                "type": "RequestHeaderModifier",
+                "requestHeaderModifier": {"set": [{"name": "X-Forwarded-Proto", "value": route.forwardedProto}]}
+              }]) : optional.none(),
+              "backendRefs": [
+                {"name": service.metadata.name, "port": rule.?backendPort.orValue(service.spec.ports[0].port), "weight": 100},
+                {"name": canaryService.metadata.name, "port": rule.?backendPort.orValue(canaryService.spec.ports[0].port), "weight": 0}
+              ]
+            })}
+
+    # ── Ingress (stable Service) ───────────────────────────────────────
+    - id: ingress
+      includeWhen:
+        - ${schema.spec.ingress.enabled}
+      template:
+        apiVersion: networking.k8s.io/v1
+        kind: Ingress
+        metadata:
+          name: ${service.metadata.name}
+          labels:
+            app: ${schema.metadata.name}
+          annotations: ${schema.spec.ingress.annotations}
+        spec: >-
+          ${{
+            ?"ingressClassName": schema.spec.ingress.className != ""
+              ? optional.of(schema.spec.ingress.className) : optional.none(),
+            "tls": schema.spec.ingress.tls,
+            "rules": schema.spec.ingress.hosts.map(h, {
+              "host": h.host,
+              "http": {"paths": h.paths.map(p, {
+                "path": p.?path.orValue("/"),
+                "pathType": p.?pathType.orValue("Prefix"),
+                "backend": {"service": {
+                  "name": service.metadata.name,
+                  "port": {"name": p.?portName.orValue(service.spec.ports[0].name)}
+                }}
+              })}
+            })
+          }}
+
+    # ── Rollout metrics: scrape the app ────────────────────────────────
+    - id: podMonitor
+      includeWhen:
+        - ${schema.spec.metrics.enabled && schema.spec.metrics.podMonitor.enabled}
+      template:
+        apiVersion: monitoring.coreos.com/v1
+        kind: PodMonitor
+        metadata:
+          name: '${schema.spec.fullnameOverride == "" ? schema.metadata.name : schema.spec.fullnameOverride}'
+          labels:
+            app: ${schema.metadata.name}
+        spec:
+          selector:
+            matchLabels:
+              app: ${schema.metadata.name}
+          podMetricsEndpoints:
+            - port: ${schema.spec.metrics.podMonitor.portName}
+              path: ${schema.spec.metrics.podMonitor.path}
+              interval: ${schema.spec.metrics.podMonitor.interval}
+
+    # ── Rollout metrics: success-rate analysis ─────────────────────────
+    - id: analysisTemplate
+      includeWhen:
+        - ${schema.spec.metrics.enabled && schema.spec.metrics.analysis.enabled}
+      template:
+        apiVersion: argoproj.io/v1alpha1
+        kind: AnalysisTemplate
+        metadata:
+          name: '${(schema.spec.fullnameOverride == "" ? schema.metadata.name : schema.spec.fullnameOverride) + "-success-rate"}'
+          labels:
+            app: ${schema.metadata.name}
+        spec:
+          metrics:
+            - name: success-rate
+              interval: ${schema.spec.metrics.analysis.interval}
+              count: ${schema.spec.metrics.analysis.count}
+              successCondition: ${schema.spec.metrics.analysis.successCondition}
+              provider:
+                prometheus:
+                  address: ${schema.spec.metrics.analysis.prometheusAddress}
+                  query: ${schema.spec.metrics.analysis.query}
+
+    # ── PodDisruptionBudget ────────────────────────────────────────────
+    - id: pdb
+      includeWhen:
+        - ${schema.spec.pdb.enabled}
+      template:
+        apiVersion: policy/v1
+        kind: PodDisruptionBudget
+        metadata:
+          name: '${schema.spec.fullnameOverride == "" ? schema.metadata.name : schema.spec.fullnameOverride}'
+        spec:
+          minAvailable: ${schema.spec.pdb.minAvailable}
+          selector:
+            matchLabels:
+              app: ${schema.metadata.name}
+
+    # ── HorizontalPodAutoscaler (targets the Rollout) ──────────────────
+    - id: hpa
+      includeWhen:
+        - ${schema.spec.hpa.enabled}
+      template:
+        apiVersion: autoscaling/v2
+        kind: HorizontalPodAutoscaler
+        metadata:
+          name: '${schema.spec.fullnameOverride == "" ? schema.metadata.name : schema.spec.fullnameOverride}'
+        spec:
+          scaleTargetRef:
+            apiVersion: argoproj.io/v1alpha1
+            kind: Rollout
+            name: '${schema.spec.fullnameOverride == "" ? schema.metadata.name : schema.spec.fullnameOverride}'
+          minReplicas: ${schema.spec.hpa.minReplicas}
+          maxReplicas: ${schema.spec.hpa.maxReplicas}
+          metrics:
+            - type: Resource
+              resource:
+                name: cpu
+                target:
+                  type: Utilization
+                  averageUtilization: ${schema.spec.hpa.targetCPUUtilization}
+
+    # ── ConfigMap (conditional) ──────────────────────────────────────
+    - id: configmap
+      includeWhen:
+        - ${schema.spec.configMap.enabled}
+      template:
+        apiVersion: v1
+        kind: ConfigMap
+        metadata:
+          name: '${schema.spec.fullnameOverride == "" ? schema.metadata.name : schema.spec.fullnameOverride}'
+        data: ${schema.spec.configMap.data}

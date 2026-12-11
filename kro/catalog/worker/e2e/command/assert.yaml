@@ -1,0 +1,11 @@
+apiVersion: argoproj.io/v1alpha1
+kind: Rollout
+metadata:
+  name: t-worker-command
+spec:
+  template:
+    spec:
+      containers:
+        - name: worker
+          command: ["sh", "-c"]
+          args: ["echo ok > /tmp/index.html; exec httpd -f -p 8080 -h /tmp"]

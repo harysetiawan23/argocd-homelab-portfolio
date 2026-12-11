@@ -1,0 +1,32 @@
+# id: job
+apiVersion: batch/v1
+kind: Job
+metadata:
+  labels:
+    app: migrate
+    batch-job.kro.run/run: "1"
+  name: migrate-1
+spec:
+  backoffLimit: 0
+  template:
+    metadata:
+      labels:
+        app: migrate
+    spec:
+      containers:
+      - args: []
+        command: []
+        env: []
+        envFrom: []
+        image: ghcr.io/example/migrate:v1.0.0
+        imagePullPolicy: IfNotPresent
+        name: job
+        resources: {}
+      imagePullSecrets: []
+      restartPolicy: Never
+---
+# instance status
+status:
+  failed: 0
+  jobName: migrate-1
+  succeeded: 0

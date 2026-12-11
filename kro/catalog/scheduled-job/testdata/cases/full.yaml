@@ -1,0 +1,21 @@
+apiVersion: kro.run/v1alpha1
+kind: ScheduledJob
+metadata:
+  name: nightly
+  namespace: batch
+spec:
+  image:
+    repository: ghcr.io/example/sync
+    tag: sha-abc1234
+  schedule: "0 2 * * *"
+  timeZone: Asia/Singapore
+  suspend: true
+  concurrencyPolicy: Forbid
+  command: ["/app/sync"]
+  args: ["--full"]
+  job:
+    activeDeadlineSeconds: 36000
+  configMap:
+    enabled: true
+    data:
+      MODE: full

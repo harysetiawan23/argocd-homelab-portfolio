@@ -1,0 +1,10 @@
+apiVersion: argoproj.io/v1alpha1
+kind: Rollout
+metadata:
+  name: t-bg
+spec:
+  strategy:
+    blueGreen:
+      activeService: t-bg
+      previewService: t-bg-canary
+      autoPromotionEnabled: false

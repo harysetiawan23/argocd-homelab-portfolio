@@ -1,0 +1,14 @@
+apiVersion: batch/v1
+kind: CronJob
+metadata:
+  name: t-scheduled
+spec:
+  schedule: "*/5 * * * *"
+  suspend: true
+---
+apiVersion: kro.run/v1alpha1
+kind: ScheduledJob
+metadata:
+  name: t-scheduled
+status:
+  state: ACTIVE

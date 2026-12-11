@@ -1,0 +1,6 @@
+# Stub values for helm template/lint in CI — not used in production.
+schedule: "*/5 * * * *"
+image:
+  repository: busybox
+  tag: "1.36"
+command: ["echo", "ok"]

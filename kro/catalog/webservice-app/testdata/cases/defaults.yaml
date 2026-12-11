@@ -1,0 +1,7 @@
+# A new app before its first release: no production Application yet.
+apiVersion: kro.run/v1alpha1
+kind: WebserviceApp
+metadata:
+  name: my-api
+  namespace: my-api
+spec: {}

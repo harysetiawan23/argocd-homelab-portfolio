@@ -1,0 +1,14 @@
+apiVersion: kro.run/v1alpha1
+kind: Worker
+metadata:
+  name: my-worker
+  namespace: default
+spec:
+  image:
+    repository: ghcr.io/hary-devops/my-worker
+    tag: v1.0.0
+  metrics:
+    clusterAnalysis:
+      enabled: true
+      startingStep: 1
+      podHealth: true

@@ -1,0 +1,38 @@
+# Default values for base-worker.
+image:
+  repository: ""
+  tag: ""
+  pullPolicy: IfNotPresent
+replicas: 1
+resources: {}
+env: []
+envFrom: []
+# See base-webservice/values.yaml for externalSecret; same shape applies here.
+externalSecret: {}
+command: []
+# See base-webservice/values.yaml for the full initContainers schema; same shape applies here.
+# Init containers are a NAMED MAP keyed by stable Image Updater alias.
+initContainers: {}
+persistence: []
+volumes: []
+volumeMounts: []
+strategy: {}
+# Optional Prometheus-backed Argo Rollouts ClusterAnalysisTemplate checks.
+analysis:
+  enabled: false
+  startingStep: 1
+  templates:
+    - templateName: rollout-pod-health
+      clusterScope: true
+podAnnotations: {}
+imagePullSecrets: []
+hpa:
+  enabled: false
+  minReplicas: 1
+  maxReplicas: 5
+pdb:
+  enabled: false
+  minAvailable: 1
+imageUpdater:
+  enabled: false
+  writeBackMethod: argocd

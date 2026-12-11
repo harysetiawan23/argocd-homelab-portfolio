@@ -1,0 +1,6 @@
+apiVersion: v2
+name: base-app-platform
+description: Renders an AppPlatform KRO CR with auto-generated credential secrets and optional RBAC
+type: application
+version: 0.1.0
+appVersion: "1.0.0"

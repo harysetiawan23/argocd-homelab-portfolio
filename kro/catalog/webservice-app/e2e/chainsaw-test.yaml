@@ -1,0 +1,72 @@
+# Crossplane does not run in the test cluster, so the step marks the
+# Repository Ready the way provider-upjet-github would; kro then creates the
+# rest of the graph. The production generator gets its element only once
+# production.enabled is set. No ApplicationSet controller runs here, so the
+# generated Applications themselves are not checked.
+apiVersion: chainsaw.kyverno.io/v1alpha1
+kind: Test
+metadata:
+  name: webservice-app
+spec:
+  steps:
+    - name: create the repository first
+      try:
+        - apply:
+            file: instance.yaml
+        - assert:
+            resource:
+              apiVersion: repo.github.upbound.io/v1alpha1
+              kind: Repository
+              metadata:
+                name: chainsaw-app
+              spec:
+                forProvider:
+                  name: chainsaw-app
+                  visibility: private
+                  template:
+                    - owner: hary-devops
+                      repository: template-webservice
+        - error:
+            resource:
+              apiVersion: argoproj.io/v1alpha1
+              kind: ApplicationSet
+              metadata:
+                name: chainsaw-app
+                namespace: argocd
+    - name: create the rest once the repository is ready
+      try:
+        - script:
+            content: >-
+              kubectl patch repositories.repo.github.upbound.io chainsaw-app
+              --subresource=status --type=merge
+              -p '{"status":{"conditions":[{"type":"Ready","status":"True","reason":"Available","lastTransitionTime":"2026-01-01T00:00:00Z"}]}}'
+        - assert:
+            file: assert-ready.yaml
+    - name: enable production
+      try:
+        - patch:
+            resource:
+              apiVersion: kro.run/v1alpha1
+              kind: WebserviceApp
+              metadata:
+                name: chainsaw-app
+              spec:
+                production:
+                  enabled: true
+        - assert:
+            resource:
+              apiVersion: argoproj.io/v1alpha1
+              kind: ApplicationSet
+              metadata:
+                name: chainsaw-app
+                namespace: argocd
+              spec:
+                generators:
+                  - {}
+                  - {}
+                  - list:
+                      elements:
+                        - values:
+                            env: production
+                            profile: production
+                            hostname: chainsaw-app.example.test
